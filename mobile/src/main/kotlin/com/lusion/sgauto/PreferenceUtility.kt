@@ -3,6 +3,7 @@ package com.lusion.sgauto
 import android.content.Context
 import android.content.SharedPreferences
 import android.location.Location
+import android.os.UserManager
 import android.util.Log
 import androidx.core.content.edit
 import androidx.preference.PreferenceManager
@@ -23,22 +24,46 @@ object PreferenceUtility {
     // way that older importers must reject/branch on.
     private const val BACKUP_SCHEMA_VERSION = 1
 
+    @Volatile
+    private var cachedPrefs: SharedPreferences? = null
+    private var deferredMigration = false
+
     // Storage is kept in device-protected storage context to ensure
     // preferences are available during early app startup (before user unlock)
     // and during background tasks triggered by system events.
     private fun getSharedPreferencesSafe(context: Context): SharedPreferences {
-        // We use the device-protected storage context to ensure
-        // preferences are available even before user unlock.
-        val dpsContext = context.createDeviceProtectedStorageContext()
-        val sharedPrefsName = "${context.packageName}_preferences"
+        cachedPrefs?.let { return it }
+        synchronized(this) {
+            cachedPrefs?.let { return it }
+            val appContext = context.applicationContext ?: context
+            // We use the device-protected storage context to ensure
+            // preferences are available even before user unlock.
+            val dpsContext = appContext.createDeviceProtectedStorageContext()
+            val sharedPrefsName = "${appContext.packageName}_preferences"
 
-        // Migrate from regular shared preferences if they exist and haven't been migrated yet
-        val sharedPrefs = PreferenceManager.getDefaultSharedPreferences(dpsContext)
-        if (sharedPrefs.all.isEmpty()) {
-            Log.i(TAG, "Attempting migration to device protected storage")
-            dpsContext.moveSharedPreferencesFrom(context, sharedPrefsName)
+            // Migrate from regular shared preferences if they exist and haven't been migrated yet
+            var sharedPrefs = PreferenceManager.getDefaultSharedPreferences(dpsContext)
+            if (deferredMigration || sharedPrefs.all.isEmpty()) {
+                val userUnlocked = (appContext.getSystemService(Context.USER_SERVICE) as? UserManager)
+                    ?.isUserUnlocked != false
+                if (!userUnlocked) {
+                    // Defer caching until unlocked so one-time CE->DE migration can still run
+                    // even if a Direct Boot path writes a key before unlock.
+                    deferredMigration = true
+                    return sharedPrefs
+                }
+                Log.i(TAG, "Attempting migration to device protected storage")
+                val moved = dpsContext.moveSharedPreferencesFrom(appContext, sharedPrefsName)
+                if (!moved) {
+                    Log.w(TAG, "Migration to device protected storage failed; will retry on next access")
+                    return sharedPrefs
+                }
+                deferredMigration = false
+                sharedPrefs = PreferenceManager.getDefaultSharedPreferences(dpsContext)
+            }
+            cachedPrefs = sharedPrefs
+            return sharedPrefs
         }
-        return sharedPrefs
     }
 
     fun setPreference(name: String?, value: Any?, context: Context) {

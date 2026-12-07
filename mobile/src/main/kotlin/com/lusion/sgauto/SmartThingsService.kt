@@ -18,6 +18,7 @@ import java.net.UnknownHostException
 import java.nio.ByteBuffer
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManager
@@ -49,8 +50,8 @@ private class FallbackDns(context: Context) : Dns {
         private const val PREF_CACHED_IP_TIMESTAMP = "dns_cached_ip_timestamp"
         private const val CACHED_IP_TTL_MS = 24 * 60 * 60 * 1000L // 24 hours
 
-        // In-memory cache for the current session
-        private val sessionCache = mutableMapOf<String, CachedAddresses>()
+        // In-memory cache for the current session (accessed concurrently by OkHttp dispatcher threads)
+        private val sessionCache = ConcurrentHashMap<String, CachedAddresses>()
         private const val SESSION_CACHE_TTL_MS = 60_000L // 1 minute
 
         private data class CachedAddresses(
@@ -331,9 +332,10 @@ object SmartThingsService {
             .followSslRedirects(false)
             .dns(FallbackDns(context.applicationContext))  // Use custom DNS resolver
             .retryOnConnectionFailure(true)
-            // Use a very aggressive connection pool - don't keep idle connections long
-            // This helps prevent stale connections when network state changes
-            .connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS))
+            // Keep a small short-lived pool so back-to-back confirmation polls reuse the
+            // TLS session instead of paying a full TCP+TLS handshake on every request;
+            // resetClient() still evicts immediately on background->foreground promotion.
+            .connectionPool(ConnectionPool(2, 30, TimeUnit.SECONDS))
             // Overall timeout for entire call - prevents hanging requests
             .callTimeout(if (debugMode) 15 else 45, TimeUnit.SECONDS)
             .connectTimeout(if (debugMode) 8 else 20, TimeUnit.SECONDS)

@@ -10,6 +10,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import com.lusion.sgauto.PersistentLog as Log
 import com.lusion.sgauto.Constants.GARAGE_ACTION_POLLING_DELAY
 import com.lusion.sgauto.Constants.MAX_FAST_POLLING_TIME_WINDOW
@@ -43,6 +44,7 @@ class GarageAutoForegroundService : Service() {
     private var latestStartId = 0
     private var commandEpoch = 0
     private var stopRequested = false
+    @Volatile private var activeForegroundNotificationId: Int? = null
 
     /**
      * Incremented each time a new command arrives via onStartCommand.
@@ -56,18 +58,68 @@ class GarageAutoForegroundService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        activeInstance = this
         Log.i(TAG, "onCreate")
     }
 
-    /**
-     * The foreground service's OWN notification id — a separate, minimally-visible
-     * "monitoring" card on a low-importance channel. It is intentionally NOT the garage
-     * status card (id=1): keeping them separate means the foreground service never owns
-     * or churns the status notification, so Android Auto can update/redraw the status card
-     * cleanly. This monitoring card is removed the moment monitoring stops.
-     */
     private val fgServiceNotificationId: Int
         get() = resources.getInteger(R.integer.garage_fg_service_notification_id)
+
+    private val garageNotificationId: Int
+        get() = NotificationUtility.garageNotificationId(applicationContext)
+
+    private fun shouldUseStatusNotificationForForeground(): Boolean {
+        if (LusionUtility.isInCarSession) return false
+        val status = GarageUtility.getLastGarageStatus(applicationContext)
+        return GarageUtility.isInsideGeofence(applicationContext) ||
+            GarageUtility.shouldKeepNotificationOnGeofenceExit(status)
+    }
+
+    @SuppressLint("NewApi", "MissingPermission")
+    private fun promoteForeground(targetId: Int, notification: android.app.Notification) {
+        val previousId = activeForegroundNotificationId
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(
+                targetId,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+            )
+        } else {
+            startForeground(targetId, notification)
+        }
+        activeForegroundNotificationId = targetId
+        if (previousId != null && previousId != targetId) {
+            NotificationManagerCompat.from(applicationContext).cancel(previousId)
+        }
+    }
+
+    private fun releaseForeground(finalStatus: GarageStatus? = null) {
+        val ownedId = activeForegroundNotificationId ?: return
+        val stopFlag = if (ownedId == garageNotificationId) {
+            val statusForVisibility = finalStatus ?: GarageUtility.getLastGarageStatus(applicationContext)
+            val keepStatusCard = !LusionUtility.isInCarSession &&
+                (GarageUtility.isInsideGeofence(applicationContext) ||
+                    GarageUtility.shouldKeepNotificationOnGeofenceExit(statusForVisibility))
+            if (keepStatusCard) STOP_FOREGROUND_DETACH else STOP_FOREGROUND_REMOVE
+        } else {
+            STOP_FOREGROUND_REMOVE
+        }
+        stopForeground(stopFlag)
+        activeForegroundNotificationId = null
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun switchToMonitoringNotificationIfOwningStatus() {
+        serviceScope.launch {
+            if (activeForegroundNotificationId != garageNotificationId) return@launch
+            try {
+                promoteForeground(fgServiceNotificationId, buildMonitoringNotification())
+                Log.i(TAG, "Handed off status notification to monitoring notification")
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not hand off status notification: ${e.message}")
+            }
+        }
+    }
 
     @SuppressLint("NewApi")
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -87,21 +139,20 @@ class GarageAutoForegroundService : Service() {
         }
         stopRequested = false
 
-        val notification = buildMonitoringNotification()
+        val useStatusCard = shouldUseStatusNotificationForForeground()
+        val targetId = if (useStatusCard) garageNotificationId else fgServiceNotificationId
+        val notification = if (useStatusCard) {
+            NotificationUtility.buildGarageNotification(
+                applicationContext,
+                LusionUtility.UpdateType.GARAGESTATUS,
+                GarageUtility.getLastGarageStatus(applicationContext)
+            )
+        } else {
+            buildMonitoringNotification()
+        }
         try {
-            synchronized(GarageNotificationGroup) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                    startForeground(
-                        fgServiceNotificationId,
-                        notification,
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
-                    )
-                } else {
-                    startForeground(fgServiceNotificationId, notification)
-                }
-                GarageNotificationGroup.monitorStarted(applicationContext, fgServiceNotificationId, this)
-            }
-            Log.i(TAG, "startForeground succeeded")
+            promoteForeground(targetId, notification)
+            Log.i(TAG, "startForeground succeeded (id=$targetId, statusCard=$useStatusCard)")
             // Force a fresh OkHttpClient so sockets are created with foreground priority.
             // Android tags sockets with OOM-adj at creation time; a client created while
             // backgrounded may remain throttled even after the process is promoted.
@@ -120,6 +171,9 @@ class GarageAutoForegroundService : Service() {
                         GarageUtility.sendGarageCommandSuspend(applicationContext, cmd)
                         GarageUtility.ongoingGarageStatusThread(applicationContext, "FGService-fallback-after-fail")
                     } catch (ex: Exception) {
+                        if (ex is CancellationException) {
+                            currentCoroutineContext().ensureActive()
+                        }
                         Log.e(TAG, "Fallback command also failed: ${ex.message}")
                     } finally {
                         serviceScope.launch {
@@ -234,7 +288,6 @@ class GarageAutoForegroundService : Service() {
                     val isTransitional = observed == GarageStatus.OPENING || observed == GarageStatus.CLOSING
                     val isFinal = observed == GarageStatus.OPEN || observed == GarageStatus.CLOSED
                     val isUnknown = result is StatusFetchResult.Failed
-                    System.currentTimeMillis() - GarageUtility.garageActionTimeStamp
 
                     if (isTransitional) {
                         sawTransitional = true
@@ -355,17 +408,14 @@ class GarageAutoForegroundService : Service() {
 
     override fun onDestroy() {
         Log.i(TAG, "onDestroy")
+        if (activeInstance === this) activeInstance = null
         monitorJob?.cancel()
         GarageUtility.foregroundServicePolling.set(false)
         serviceScope.cancel()
-        synchronized(GarageNotificationGroup) {
-            try {
-                stopForeground(STOP_FOREGROUND_REMOVE)
-            } catch (e: Exception) {
-                Log.w(TAG, "onDestroy: stopForeground failed: ${e.message}")
-            } finally {
-                GarageNotificationGroup.monitorStopped(applicationContext, fgServiceNotificationId, this)
-            }
+        try {
+            releaseForeground()
+        } catch (e: Exception) {
+            Log.w(TAG, "onDestroy: stopForeground failed: ${e.message}")
         }
         super.onDestroy()
     }
@@ -422,9 +472,9 @@ class GarageAutoForegroundService : Service() {
     }
 
     /**
-     * Builds the service's quiet monitoring card. Group ordering requests that it sits
-     * below the garage status card; Android and the device manufacturer control rendering.
-     * Foreground ownership remains separate from the status card and phone group summary.
+     * Builds the service's quiet monitoring card used only when the status card cannot
+     * be adopted (e.g. during Android Auto sessions or when outside the geofence with
+     * the door closed).
      */
     private fun buildMonitoringNotification(): android.app.Notification {
         createFgServiceChannel()
@@ -436,32 +486,26 @@ class GarageAutoForegroundService : Service() {
             .setShowWhen(false)
             .setPriority(NotificationCompat.PRIORITY_MIN)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
-            .setGroup(GarageNotificationGroup.GROUP_KEY)
-            .setSortKey("99_monitoring")
-            .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_DEFERRED)
             .build()
     }
 
     /**
-     * Removes this service's own monitoring notification (so it is not left lingering in the
-     * shade) and stops the service. The garage STATUS card (id=1) is independent and is left
-     * alone — its visibility follows the normal geofence rule. If a real physical transition
-     * completed, [finalStatus] is posted once to confirm the final OPEN/CLOSED state.
+     * Releases foreground status and stops the service. When this service adopted the
+     * phone status card (id=1), it detaches so the card remains visible per the geofence
+     * rule instead of flickering or disappearing. If a real physical transition completed,
+     * [finalStatus] is posted once to confirm the final OPEN/CLOSED state.
      */
     private fun stopMonitoring(finalStatus: GarageStatus? = null, force: Boolean = false) {
         if (!force && commandOwner.hasCommands) {
             Log.i(TAG, "Foreground release deferred while commands are owned")
             return
         }
-        synchronized(GarageNotificationGroup) {
-            try {
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                Log.i(TAG, "stopMonitoring: monitoring notification removed")
-            } catch (e: Exception) {
-                Log.w(TAG, "stopMonitoring: stopForeground failed: ${e.message}")
-            }
-            GarageNotificationGroup.monitorStopped(applicationContext, fgServiceNotificationId, this)
+        try {
+            releaseForeground(finalStatus)
+            Log.i(TAG, "stopMonitoring: foreground released")
+        } catch (e: Exception) {
+            Log.w(TAG, "stopMonitoring: stopForeground failed: ${e.message}")
         }
         if (finalStatus != null) {
             Log.i(TAG, "stopMonitoring: confirming final status=$finalStatus on status card")
@@ -476,6 +520,15 @@ class GarageAutoForegroundService : Service() {
         private const val EXTRA_COMMAND = "garage_command"
         private const val EXTRA_WATCH_UNTIL_CLOSED = "watch_until_closed"
         private const val ACTION_STOP_MONITOR = "com.lusion.sgauto.STOP_MONITOR"
+        @Volatile private var activeInstance: GarageAutoForegroundService? = null
+
+        /**
+         * If the foreground service currently owns the phone status notification (id=1),
+         * hands it off to the monitoring notification so the caller can retire/dismiss id=1.
+         */
+        fun handOffStatusNotificationIfOwned() {
+            activeInstance?.switchToMonitoringNotificationIfOwningStatus()
+        }
 
         /**
          * ALWAYS starts the foreground service with a garage command (OPEN/CLOSE).

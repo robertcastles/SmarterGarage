@@ -21,9 +21,9 @@
     <!-- Arrival heads-up: a high-importance one-shot notification that "peeks" on the
          Android Auto screen when you enter the geofence, surfacing OPEN/CLOSE without
          needing to open the app. Auto-dismisses shortly after. -->
-    <string name="garage_arrival_channel_id">garage_arrival</string>
-    <string name="garage_arrival_channel_name">Arrival at Home</string>
-    <string name="garage_arrival_channel_desc">Pops up your garage controls when you arrive home</string>
+    <string name="garage_arrival_channel_id">garage_arrival_auto</string>
+    <string name="garage_arrival_channel_name">Arrival at Home (Android Auto)</string>
+    <string name="garage_arrival_channel_desc">Pops up your garage controls on Android Auto when you arrive home without overlaying on your phone</string>
     <string name="current_latitude">Current latitude:</string>
     <string name="current_longitude">Current longitude:</string>
     <string name="home_location">Home Location</string>

@@ -5,7 +5,6 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.ServiceInfo
 import android.os.Build
-import com.lusion.sgauto.PersistentLog as Log
 import androidx.core.app.NotificationCompat
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
@@ -14,9 +13,9 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.OutOfQuotaPolicy
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import com.lusion.sgauto.GarageUtility.GarageStatus
 import com.lusion.sgauto.NotificationUtility.refreshNotificationBasedOnGeofence
 import kotlin.time.Duration.Companion.milliseconds
+import com.lusion.sgauto.PersistentLog as Log
 
 /**
  * A lightweight expedited worker that promotes itself to foreground priority using
@@ -37,11 +36,7 @@ class GaragePulseWorker(
     private val notificationId: Int
         get() = applicationContext.resources.getInteger(R.integer.garage_pulse_notification_id)
 
-    override suspend fun doWork(): Result = try {
-        runPulse()
-    } finally {
-        GarageNotificationGroup.monitorStopped(applicationContext, notificationId, this)
-    }
+    override suspend fun doWork(): Result = runPulse()
 
     private suspend fun runPulse(): Result {
         Log.i(TAG, "GaragePulseWorker starting (attempt ${runAttemptCount + 1})")
@@ -54,7 +49,6 @@ class GaragePulseWorker(
         // Promote to foreground priority — this gives us elevated network access
         try {
             setForeground(createForegroundInfo())
-            GarageNotificationGroup.monitorStarted(applicationContext, notificationId, this)
             SmartThingsService.resetClient() // Fresh sockets for foreground priority
             Log.i(TAG, "Promoted to foreground priority")
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -108,10 +102,8 @@ class GaragePulseWorker(
             .setContentText("Checking garage status…")
             .setSmallIcon(R.drawable.smarter_garage_svg)
             .setSilent(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .setGroup(GarageNotificationGroup.GROUP_KEY)
-            .setSortKey("99_monitoring")
-            .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
+            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_DEFERRED)
             .build()
 
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -126,23 +118,24 @@ class GaragePulseWorker(
     }
 
     private fun createNotificationChannel() {
+        val nm = applicationContext.getSystemService(NotificationManager::class.java)
+        try { nm.deleteNotificationChannel("garage_pulse_check") } catch (_: Exception) {}
         val channel = NotificationChannel(
             CHANNEL_ID,
             "Garage Status Check",
-            NotificationManager.IMPORTANCE_LOW
+            NotificationManager.IMPORTANCE_MIN
         ).apply {
             description = "Brief elevated-priority garage status check"
             setShowBadge(false)
             setSound(null, null)
             enableVibration(false)
         }
-        val nm = applicationContext.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(channel)
     }
 
     companion object {
         private const val TAG = "GaragePulseWorker"
-        private const val CHANNEL_ID = "garage_pulse_check"
+        private const val CHANNEL_ID = "garage_pulse_check_min"
         private const val MAX_ATTEMPTS = 3
         private const val RETRY_DELAY_MS = 2000L
         private const val UNIQUE_WORK_NAME = "GaragePulse"

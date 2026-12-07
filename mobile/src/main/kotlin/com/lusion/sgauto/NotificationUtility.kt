@@ -486,10 +486,7 @@ object NotificationUtility {
         setLastNotificationStatus(appContext, status)
         if (!LusionUtility.isInCarSession) {
             clearCarSessionNotification(appContext)
-            synchronized(GarageNotificationGroup) {
-                NotificationManagerCompat.from(appContext).notify(garageNotificationId(appContext), phoneNotification)
-                GarageNotificationGroup.statusPosted(appContext, phoneNotification)
-            }
+            NotificationManagerCompat.from(appContext).notify(garageNotificationId(appContext), phoneNotification)
             return phoneNotification
         }
         retirePhoneStatus(appContext)
@@ -567,20 +564,18 @@ object NotificationUtility {
     }
     @SuppressLint("MissingPermission")
     private fun retirePhoneStatus(context: Context) {
-        synchronized(GarageNotificationGroup) {
-            NotificationManagerCompat.from(context).cancel(garageNotificationId(context))
-            GarageNotificationGroup.dismissSummary(context)
-        }
+        GarageAutoForegroundService.handOffStatusNotificationIfOwned()
+        NotificationManagerCompat.from(context).cancel(garageNotificationId(context))
+        GarageNotificationGroup.clearLegacySummary(context)
     }
 
     @Synchronized
     fun dismissNotification(context: Context) {
         Log.e(TAG, "dismissNotification")
         clearCarSessionNotification(context)
-        synchronized(GarageNotificationGroup) {
-            NotificationManagerCompat.from(context).cancel(garageNotificationId(context))
-            GarageNotificationGroup.dismissSummary(context)
-        }
+        GarageAutoForegroundService.handOffStatusNotificationIfOwned()
+        NotificationManagerCompat.from(context).cancel(garageNotificationId(context))
+        GarageNotificationGroup.clearLegacySummary(context)
     }
 
     /**

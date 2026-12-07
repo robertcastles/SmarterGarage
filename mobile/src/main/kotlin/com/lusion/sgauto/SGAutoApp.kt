@@ -39,7 +39,7 @@ class SGAutoApp : Application() {
         // can begin rendering immediately.  Post to the front of the main-thread
         // queue — this runs after Activity.onCreate/onResume finishes its first pass.
         Handler(Looper.getMainLooper()).post {
-            GarageNotificationGroup.reconcile(applicationContext)
+            GarageNotificationGroup.clearLegacySummary(applicationContext)
             // Schedule the periodic background worker
             GarageStatusWorker.scheduleGarageStatusWork(applicationContext, TAG)
             // Observe car connection using LiveData

@@ -76,7 +76,7 @@ object NotificationBuilder {
         val notificationPriority = getPreference("auto_notification_priority", context, "IMPORTANCE_DEFAULT")
         // convert string to priority value
         val priorityValue = when {
-            headsUp -> NotificationCompat.PRIORITY_HIGH
+            headsUp -> NotificationCompat.PRIORITY_LOW
             autoCarrier -> NotificationCompat.PRIORITY_LOW
             notificationPriority == "IMPORTANCE_MIN" -> NotificationCompat.PRIORITY_MIN
             notificationPriority == "IMPORTANCE_LOW" -> NotificationCompat.PRIORITY_LOW
@@ -86,8 +86,9 @@ object NotificationBuilder {
             else -> NotificationCompat.PRIORITY_DEFAULT // fallback to default if unknown
         }
 
-        // Heads-up (arrival) posts use a dedicated high-importance channel so the host
-        // "peeks" them; the normal status card keeps its user-selected priority channel.
+        // Arrival posts keep the phone base notification quiet (IMPORTANCE_LOW) so it
+        // does not pop up as a heads-up overlay on the phone, while CarAppExtender uses
+        // IMPORTANCE_HIGH so Android Auto still peeks the banner on the car screen.
         val channelId = if (autoCarrier) context.getString(R.string.garage_auto_channel_id)
             else headsUpChannelId ?: "${context.getString(R.string.garage_notification)}_$notificationPriority"
         if (autoCarrier) {
@@ -99,6 +100,22 @@ object NotificationBuilder {
                 enableVibration(false)
             }
             context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        } else if (headsUp) {
+            val nm = context.getSystemService(NotificationManager::class.java)
+            // Remove the older HIGH-importance phone arrival channel so existing installs
+            // don't keep popping up phone overlays.
+            try { nm.deleteNotificationChannel("garage_arrival") } catch (_: Exception) {}
+            val channel = NotificationChannel(
+                channelId,
+                context.getString(R.string.garage_arrival_channel_name),
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = context.getString(R.string.garage_arrival_channel_desc)
+                setShowBadge(false)
+                setSound(null, null)
+                enableVibration(false)
+            }
+            nm.createNotificationChannel(channel)
         } else {
             createNotificationChannel(context, channelId, importance)
         }
@@ -115,21 +132,14 @@ object NotificationBuilder {
             .setStyle(NotificationCompat.DecoratedCustomViewStyle())
             .setLargeIcon(largeIcon) //                .setStyle(new NotificationCompat.BigTextStyle().bigText("Smarter Garage hopes you are having an excellent day"))
             .setContentIntent(pendingNotificationIntent)
-            .setSilent(!headsUp)
+            .setSilent(true)
+            .setOnlyAlertOnce(true)
             .setPriority(priorityValue)
             .setChannelId(channelId)
             .setAutoCancel(headsUp)
             .setOngoing(!headsUp)
             .setCategory(CATEGORY_EVENT)
             .setLocalOnly(!headsUp && !autoCarrier)
-            .apply {
-                if (!headsUp && !autoCarrier) {
-                    setGroup(GarageNotificationGroup.GROUP_KEY)
-                    setSortKey("00_garage")
-                    setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
-                    setOnlyAlertOnce(true)
-                }
-            }
             .addAction(icon1, title1, pendingIntent1)
             .addAction(
                 icon2,
@@ -138,12 +148,6 @@ object NotificationBuilder {
             ) //                .setStyle(new NotificationCompat.DecoratedCustomViewStyle())
             //                .setCustomContentView(notificationLayout)
             //                .setCustomBigContentView(notificationLayoutExpanded)
-        if (autoCarrier) {
-            // This is the sole persistent status/control card during a car session.
-            // Keep PHONE actions on the base notification and AUTO actions on the
-            // extender. Leave it ungrouped so Auto recreation cannot remove monitors.
-            builder.setOnlyAlertOnce(true)
-        }
         if (headsUp || autoCarrier) {
             builder.extend(
                 CarAppExtender.Builder()

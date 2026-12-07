@@ -4,9 +4,11 @@ import android.app.UiModeManager
 import android.content.Context
 import android.content.res.Configuration
 import com.lusion.sgauto.PersistentLog as Log
+import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
@@ -181,6 +183,7 @@ class GarageStatusWorker(
         allowForegroundEscalation: Boolean
     ) {
         val fastPollRequest = OneTimeWorkRequestBuilder<GarageStatusWorker>()
+            .setConstraints(connectedNetworkConstraints)
             .setInitialDelay(FAST_POLL_DELAY_SECONDS, TimeUnit.SECONDS)
             .setInputData(
                 workDataOf(
@@ -221,6 +224,10 @@ class GarageStatusWorker(
         private const val FAST_POLL_DELAY_SECONDS = 2L
         private const val PREF_FG_ESCALATION_TIME = "fg_service_escalation_time"
 
+        private val connectedNetworkConstraints: Constraints = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .build()
+
         /**
          * WorkManager cannot be used until the user has unlocked the device.
          *
@@ -257,6 +264,7 @@ class GarageStatusWorker(
             if (!isWorkManagerAvailable(context)) return
             try {
                 val workRequest = OneTimeWorkRequestBuilder<GarageStatusWorker>()
+                    .setConstraints(connectedNetworkConstraints)
                     .setInputData(
                         workDataOf(
                             KEY_SOURCE to source,
@@ -290,12 +298,14 @@ class GarageStatusWorker(
             try {
                 val workRequest = PeriodicWorkRequestBuilder<GarageStatusWorker>(
                     15, TimeUnit.MINUTES
-                ).setInputData(
-                    workDataOf(
-                        KEY_SOURCE to source,
-                        KEY_ALLOW_FOREGROUND_ESCALATION to allowForegroundEscalation
-                    )
                 )
+                    .setConstraints(connectedNetworkConstraints)
+                    .setInputData(
+                        workDataOf(
+                            KEY_SOURCE to source,
+                            KEY_ALLOW_FOREGROUND_ESCALATION to allowForegroundEscalation
+                        )
+                    )
                     .build()
 
                 WorkManager.getInstance(context)

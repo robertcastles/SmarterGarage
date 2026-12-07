@@ -7,8 +7,6 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.location.Location
 import android.os.Binder
-import android.os.Handler
-import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
 import android.util.Log
@@ -45,7 +43,6 @@ class LocationServiceUpdate : Service() {
     private var locationRequest: LocationRequest? = null
     private var fusedLocationClient: FusedLocationProviderClient? = null
     private var locationCallback: LocationCallback? = null
-    private var serviceHandler: Handler? = null
     /**
      * Used to check whether the bound activity has really gone away and not unbound as part of an
      * orientation change. We create a foreground service notification only if the former takes
@@ -64,9 +61,6 @@ class LocationServiceUpdate : Service() {
         }
         locationRequest = createLocationRequest(this)
         getLastLocation(fusedLocationClient!!)
-        val handlerThread = HandlerThread(TAG)
-        handlerThread.start()
-        serviceHandler = Handler(handlerThread.looper)
         val notificationManager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         val name: CharSequence = getString(R.string.app_name)
         val channel = NotificationChannel(getString(R.string.app_name), name, NotificationManager.IMPORTANCE_LOW).apply {
@@ -128,7 +122,6 @@ class LocationServiceUpdate : Service() {
 
     override fun onDestroy() {
         Log.i(TAG, "onDestroy")
-        serviceHandler?.removeCallbacksAndMessages(null)
     }
 
     /**

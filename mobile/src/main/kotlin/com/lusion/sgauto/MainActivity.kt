@@ -221,8 +221,6 @@ class MainActivity : AppCompatActivity(), LocationListener, OnSharedPreferenceCh
                 BIND_AUTO_CREATE
             )
         }
-        val homeLocation = getHomeLocation(applicationContext)
-        if (homeLocation != null) enableGeofence(this)
     }
 
     @RequiresApi(Build.VERSION_CODES.TIRAMISU)

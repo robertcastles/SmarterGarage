@@ -6,10 +6,13 @@ import android.content.Intent
 import android.os.Build
 import com.lusion.sgauto.PersistentLog as Log
 import com.lusion.sgauto.Constants.GARAGE_ACTION_POLLING_DELAY
+import com.lusion.sgauto.Constants.MAX_FAST_POLLING_TIME_WINDOW
 import com.lusion.sgauto.Constants.MAX_GARAGE_POLLING_TIME
+import com.lusion.sgauto.Constants.MAX_MEDIUM_POLLING_TIME_WINDOW
 import com.lusion.sgauto.Constants.MAX_SLOW_POLLING_TIME_WINDOW
 import com.lusion.sgauto.Constants.MEDIUM_GARAGE_POLLING_PING_PERIOD
 import com.lusion.sgauto.Constants.NORMAL_GARAGE_POLLING_PING_PERIOD
+import com.lusion.sgauto.Constants.SLOW_GARAGE_POLLING_PING_PERIOD
 import com.lusion.sgauto.LusionUtility.UpdateType
 import com.lusion.sgauto.LusionUtility.resumeFlag
 import com.lusion.sgauto.LusionUtility.sleep
@@ -21,7 +24,10 @@ import com.lusion.sgauto.PreferenceUtility.getPreference
 import com.lusion.sgauto.PreferenceUtility.validGarageTokens
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
 import androidx.work.OneTimeWorkRequestBuilder
@@ -43,7 +49,9 @@ object GarageUtility {
     /** When true, the foreground service owns polling — skip starting ongoingGarageStatusThread */
     var foregroundServicePolling = AtomicBoolean(false)
 
-    private var gGarageThreadRunnable: GarageMonitorControllableRunnable? = null
+    private val pollingScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val pollingLock = Any()
+    private var backgroundPollingJob: Job? = null
     var garageActionTimeStamp: Long = 0
     private var gGarageStatusSetFromCall = false
     var gLastGarageStatusCheckTime: Long = 0
@@ -59,7 +67,6 @@ object GarageUtility {
     @Volatile
     var gLastSuccessfulStatusTime: Long = 0
     var garage_access_key: String = ""
-    private var gGarageThread = GaragePollingHandlerThread()
     private var garagePollingTime = NORMAL_GARAGE_POLLING_PING_PERIOD
     private var gSlowPollingTimeWindow = MAX_SLOW_POLLING_TIME_WINDOW 
     private var gSlowPollingTimeRemaining = gSlowPollingTimeWindow
@@ -316,7 +323,7 @@ object GarageUtility {
         Log.d(TAG, "sendGarageCommand: response is $response!!")
 
         if (response == "ACCEPTED") {
-            gGarageThreadRunnable?.interrupt()
+            stopBackgroundPolling("handleGarageCommandResponse")
             garageActionTimeStamp = System.currentTimeMillis()
             gGarageStatusSetFromCall = true
             val newState = when (command) {
@@ -706,21 +713,79 @@ object GarageUtility {
         }
     }
 
-    fun ongoingGarageStatusThread(context: Context, caller: String, delay:Long = 0) {
-        Log.i(TAG, "ongoingGarageStatusThread: called from $caller")
-        if (!validGarageTokens(context)) return
-        if (gGarageThreadRunnable != null) {
-            gGarageThreadRunnable!!.interrupt()
-        }
-        // Quit the old handler thread to free its Looper and native thread
-        try { gGarageThread.quitSafely() } catch (_: Exception) {}
-        gGarageThread = GaragePollingHandlerThread()
-        if (!gGarageThread.isAlive) {
-            gGarageThread.start()
-        }
+    private fun isGarageMovingOrUnknown(context: Context): Boolean {
+        val status = getLastGarageStatus(context)
+        // Include UNKNOWN - we need to keep polling to recover from network errors
+        return status == GarageStatus.OPENING ||
+            status == GarageStatus.CLOSING ||
+            status == GarageStatus.UNKNOWN
+    }
 
-        gGarageThreadRunnable = GarageMonitorControllableRunnable(context, "caller $caller", delay)
-        gGarageThread.getHandler().post(gGarageThreadRunnable!!)
+    fun ongoingGarageStatusThread(context: Context, caller: String, delay: Long = 0) {
+        Log.i(TAG, "ongoingGarageStatusThread: called from $caller")
+        val appContext = context.applicationContext
+        if (!validGarageTokens(appContext)) return
+        synchronized(pollingLock) {
+            backgroundPollingJob?.cancel()
+            backgroundPollingJob = pollingScope.launch {
+                if (delay > 0) {
+                    delay(delay.milliseconds)
+                }
+                garageUpdateRunning.set(true)
+                gStartFastLoop = true
+                var startTime = System.currentTimeMillis()
+                while (isActive && (garageUpdateRunning.get() || isGarageMovingOrUnknown(appContext))) {
+                    if (gStartFastLoop) {
+                        gStartFastLoop = false
+                        startTime = System.currentTimeMillis()
+                    }
+                    try {
+                        val timeSinceLoopStarted = System.currentTimeMillis() - startTime
+                        monitorGarageStatus(
+                            appContext,
+                            true,
+                            MAX_GARAGE_POLLING_TIME,
+                            false,
+                            "BackgroundPoller",
+                            true
+                        )
+
+                        val nextDelayMs = when {
+                            timeSinceLoopStarted < MAX_FAST_POLLING_TIME_WINDOW -> {
+                                val baseDelay = NORMAL_GARAGE_POLLING_PING_PERIOD + 100
+                                val multiplier = LusionUtility.getPollingMultiplier()
+                                val d = baseDelay * multiplier
+                                Log.d(TAG, "Fast polling with multiplier $multiplier, delay ${d}ms (car=${LusionUtility.isInCarSession}, fg=${LusionUtility.isAppInForeground()})")
+                                d
+                            }
+                            timeSinceLoopStarted < MAX_MEDIUM_POLLING_TIME_WINDOW -> {
+                                val multiplier = LusionUtility.getPollingMultiplier()
+                                val d = MEDIUM_GARAGE_POLLING_PING_PERIOD * multiplier
+                                Log.d(TAG, "Medium polling with multiplier $multiplier, delay ${d}ms")
+                                d
+                            }
+                            else -> SLOW_GARAGE_POLLING_PING_PERIOD
+                        }
+                        delay(nextDelayMs.milliseconds)
+
+                        // Keep watching an OPEN garage at the slow tier until it is confirmed CLOSED
+                        // (or starts moving again, which resets startTime via gStartFastLoop).
+                        if (System.currentTimeMillis() - startTime > MAX_GARAGE_POLLING_TIME) {
+                            if (getLastGarageStatus(appContext) == GarageStatus.OPEN) {
+                                Log.d(TAG, "MAX_GARAGE_POLLING_TIME reached but garage still OPEN — continuing to watch for it closing")
+                                startTime = System.currentTimeMillis()
+                            } else {
+                                break
+                            }
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Error during garage status monitoring", e)
+                    }
+                }
+            }
+        }
     }
 
     /**
@@ -728,21 +793,17 @@ object GarageUtility {
      * replacement — unlike [ongoingGarageStatusThread], which always spins a fresh one
      * up.
      *
-     * Needed because [GarageAutoForegroundService] only checks "is a command/monitor
-     * request already being handled" before taking over, but never checked whether an
-     * OLDER [GarageMonitorControllableRunnable] (e.g. started earlier for plain "in car,
-     * watch for changes" ambient monitoring) was still alive. That left two independent
-     * pollers hitting the API concurrently — both competing for the same shared
-     * request-budget tokens (see [msUntilNextRequestSlot]) — which could delay or starve
-     * the FG service's OWN confirmation poll right when a user-initiated Open/Close
-     * command needed a fast, uncontested response, making the notification/icon look
-     * "stuck" until the FG service's poll finally got a free slot.
+     * Needed because [GarageAutoForegroundService] takes over polling and would
+     * otherwise compete with an older ambient background poller for the same shared
+     * request-budget tokens (see [msUntilNextRequestSlot]).
      */
     fun stopBackgroundPolling(caller: String) {
-        if (gGarageThreadRunnable != null) {
-            Log.i(TAG, "stopBackgroundPolling: interrupting existing ambient background poller (from $caller)")
-            gGarageThreadRunnable!!.interrupt()
-            gGarageThreadRunnable = null
+        synchronized(pollingLock) {
+            backgroundPollingJob?.let { job ->
+                Log.i(TAG, "stopBackgroundPolling: cancelling existing ambient background poller (from $caller)")
+                job.cancel()
+                backgroundPollingJob = null
+            }
         }
     }
 

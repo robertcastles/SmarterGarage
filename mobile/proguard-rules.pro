@@ -12,9 +12,6 @@
 #   public *;
 #}
 
-# 'see' what proguard is doing
--verbose
-
 # Obfuscation is enabled (default) — shortens class/method names to reduce dex size.
 # Firebase Crashlytics automatically de-obfuscates stack traces using the uploaded mapping file.
 
@@ -53,19 +50,11 @@
 }
 
 # Retrofit + Kotlin
--keepattributes Signature
--keepattributes *Annotation*
 -keep interface com.lusion.sgauto.SmartThingsApi { *; }
 
--keep,allowobfuscation interface retrofit2.Call
--keep,allowobfuscation class retrofit2.Response
--keep,allowobfuscation class kotlin.coroutines.Continuation
-
-# Keep generic signature of Call, Response (R8 full mode strips signatures from non-kept items)
+# Keep generic signatures of Call, Response, and Continuation (R8 full mode strips signatures from non-kept items)
 -keep,allowobfuscation,allowshrinking interface retrofit2.Call
 -keep,allowobfuscation,allowshrinking class retrofit2.Response
-
-# With R8 full mode generic signatures are stripped for classes that are not kept
 -keep,allowobfuscation,allowshrinking class kotlin.coroutines.Continuation
 
 # Keep your API interface (already narrowly covered by the SmartThingsApi rule
@@ -73,15 +62,8 @@
 # `-keep interface com.lusion.sgauto.** { *; }` rule which kept EVERY interface
 # in the app package obfuscation-free — removed as redundant/overbroad).
 
-# Retrofit does reflection on generic parameters
--keepattributes Signature
--keepattributes RuntimeVisibleAnnotations
--keepattributes RuntimeInvisibleAnnotations
--keepattributes RuntimeVisibleParameterAnnotations
--keepattributes RuntimeInvisibleParameterAnnotations
-
-# Keep Kotlin Metadata
--keepattributes *Annotation*,Signature,InnerClasses
+# Retrofit does reflection on generic parameters & Kotlin Metadata
+-keepattributes Signature,InnerClasses,*Annotation*,RuntimeVisibleAnnotations,RuntimeInvisibleAnnotations,RuntimeVisibleParameterAnnotations,RuntimeInvisibleParameterAnnotations
 -keep class kotlin.Metadata { *; }
 
 # R8 full mode strips generic signatures from return types if not kept

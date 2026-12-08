@@ -26,6 +26,9 @@ object LusionUtility {
      *  Avoids re-allocating ~1.4MB per icon on every notification update. */
     private val bitmapCache = android.util.LruCache<Int, Bitmap>(6) // 5 status icons + app icon
 
+    private val GUID_PATTERN: Pattern =
+        Pattern.compile("^[{]?[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}[}]?$")
+
     /**
      * Track whether we're currently in an Android Auto session.
      * Android Auto sessions have stricter throttling, so we use slower polling.
@@ -74,8 +77,7 @@ object LusionUtility {
     }
 
     fun isValidGUID(str: String?): Boolean {
-        val regex = "^[{]?[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}[}]?$"
-        return str?.let { Pattern.compile(regex).matcher(it).matches() } == true
+        return str != null && GUID_PATTERN.matcher(str).matches()
     }
 
     fun showAlert(activity: Activity?, title: String?, message: String?) {

@@ -14,10 +14,13 @@ import androidx.core.app.NotificationCompat
 import com.lusion.sgauto.GarageUtility.GarageStatus
 import com.lusion.sgauto.PreferenceUtility.getPreference
 import java.time.format.DateTimeFormatter
+import java.util.concurrent.ConcurrentHashMap
 
 object NotificationBuilder {
     private const val CATEGORY_EVENT = NotificationCompat.CATEGORY_EVENT
     private const val CONTENT_TEXT = "Smarter Garage"
+    private val TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss")
+    private val createdChannelIds: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     fun getNotificationBuilder(
         context: Context,
@@ -91,33 +94,39 @@ object NotificationBuilder {
         // IMPORTANCE_HIGH so Android Auto still peeks the banner on the car screen.
         val channelId = if (autoCarrier) context.getString(R.string.garage_auto_channel_id)
             else headsUpChannelId ?: "${context.getString(R.string.garage_notification)}_$notificationPriority"
-        if (autoCarrier) {
-            val channel = NotificationChannel(channelId,
-                context.getString(R.string.garage_auto_channel_name), NotificationManager.IMPORTANCE_LOW).apply {
-                description = context.getString(R.string.garage_auto_channel_desc)
-                setShowBadge(false)
-                setSound(null, null)
-                enableVibration(false)
+        if (channelId !in createdChannelIds) {
+            if (autoCarrier) {
+                val channel = NotificationChannel(
+                    channelId,
+                    context.getString(R.string.garage_auto_channel_name),
+                    NotificationManager.IMPORTANCE_LOW
+                ).apply {
+                    description = context.getString(R.string.garage_auto_channel_desc)
+                    setShowBadge(false)
+                    setSound(null, null)
+                    enableVibration(false)
+                }
+                context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+            } else if (headsUp) {
+                val nm = context.getSystemService(NotificationManager::class.java)
+                // Remove the older HIGH-importance phone arrival channel so existing installs
+                // don't keep popping up phone overlays.
+                try { nm.deleteNotificationChannel("garage_arrival") } catch (_: Exception) {}
+                val channel = NotificationChannel(
+                    channelId,
+                    context.getString(R.string.garage_arrival_channel_name),
+                    NotificationManager.IMPORTANCE_LOW
+                ).apply {
+                    description = context.getString(R.string.garage_arrival_channel_desc)
+                    setShowBadge(false)
+                    setSound(null, null)
+                    enableVibration(false)
+                }
+                nm.createNotificationChannel(channel)
+            } else {
+                createNotificationChannel(context, channelId, importance)
             }
-            context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
-        } else if (headsUp) {
-            val nm = context.getSystemService(NotificationManager::class.java)
-            // Remove the older HIGH-importance phone arrival channel so existing installs
-            // don't keep popping up phone overlays.
-            try { nm.deleteNotificationChannel("garage_arrival") } catch (_: Exception) {}
-            val channel = NotificationChannel(
-                channelId,
-                context.getString(R.string.garage_arrival_channel_name),
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = context.getString(R.string.garage_arrival_channel_desc)
-                setShowBadge(false)
-                setSound(null, null)
-                enableVibration(false)
-            }
-            nm.createNotificationChannel(channel)
-        } else {
-            createNotificationChannel(context, channelId, importance)
+            createdChannelIds.add(channelId)
         }
 
         // set notification title to current time to force Android Auto to update icon on new notifications
@@ -221,6 +230,6 @@ object NotificationBuilder {
         return java.time.Instant.ofEpochMilli(confirmedAt)
             .atZone(java.time.ZoneId.systemDefault())
             .toLocalTime()
-            .format(DateTimeFormatter.ofPattern("HH:mm:ss"))
+            .format(TIME_FORMATTER)
     }
 }

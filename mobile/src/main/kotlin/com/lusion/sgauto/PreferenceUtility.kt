@@ -26,7 +26,8 @@ object PreferenceUtility {
 
     @Volatile
     private var cachedPrefs: SharedPreferences? = null
-    private var deferredMigration = false
+    private const val MIGRATION_PREFS = "device_storage_migration"
+    private const val MIGRATION_COMPLETE = "preferences_merged"
 
     // Storage is kept in device-protected storage context to ensure
     // preferences are available during early app startup (before user unlock)
@@ -39,31 +40,60 @@ object PreferenceUtility {
             // We use the device-protected storage context to ensure
             // preferences are available even before user unlock.
             val dpsContext = appContext.createDeviceProtectedStorageContext()
-            val sharedPrefsName = "${appContext.packageName}_preferences"
-
-            // Migrate from regular shared preferences if they exist and haven't been migrated yet
-            var sharedPrefs = PreferenceManager.getDefaultSharedPreferences(dpsContext)
-            if (deferredMigration || sharedPrefs.all.isEmpty()) {
+            val sharedPrefs = PreferenceManager.getDefaultSharedPreferences(dpsContext)
+            val migrationPrefs = dpsContext.getSharedPreferences(MIGRATION_PREFS, Context.MODE_PRIVATE)
+            if (!migrationPrefs.getBoolean(MIGRATION_COMPLETE, false)) {
                 val userUnlocked = (appContext.getSystemService(Context.USER_SERVICE) as? UserManager)
-                    ?.isUserUnlocked != false
-                if (!userUnlocked) {
-                    // Defer caching until unlocked so one-time CE->DE migration can still run
-                    // even if a Direct Boot path writes a key before unlock.
-                    deferredMigration = true
+                    ?.isUserUnlocked == true
+                if (!userUnlocked) return sharedPrefs
+
+                val migrated = try {
+                    val credentialPrefs = PreferenceManager.getDefaultSharedPreferences(appContext)
+                    ensureLegacyPreferencesMerged(credentialPrefs, sharedPrefs, migrationPrefs)
+                } catch (e: IllegalStateException) {
+                    Log.w(TAG, "Preference migration unavailable: ${e.message}")
+                    false
+                }
+                if (!migrated) {
+                    Log.w(TAG, "Preference migration failed; will retry on next access")
                     return sharedPrefs
                 }
-                Log.i(TAG, "Attempting migration to device protected storage")
-                val moved = dpsContext.moveSharedPreferencesFrom(appContext, sharedPrefsName)
-                if (!moved) {
-                    Log.w(TAG, "Migration to device protected storage failed; will retry on next access")
-                    return sharedPrefs
-                }
-                deferredMigration = false
-                sharedPrefs = PreferenceManager.getDefaultSharedPreferences(dpsContext)
             }
             cachedPrefs = sharedPrefs
             return sharedPrefs
         }
+    }
+
+    internal fun ensureLegacyPreferencesMerged(
+        source: SharedPreferences,
+        destination: SharedPreferences,
+        migrationPrefs: SharedPreferences
+    ): Boolean {
+        if (migrationPrefs.getBoolean(MIGRATION_COMPLETE, false)) return true
+        val existing = destination.all
+        val editor = destination.edit()
+        for ((key, value) in source.all) {
+            if (existing.containsKey(key)) continue
+            when (value) {
+                is String -> editor.putString(key, value)
+                is Boolean -> editor.putBoolean(key, value)
+                is Int -> editor.putInt(key, value)
+                is Long -> editor.putLong(key, value)
+                is Float -> editor.putFloat(key, value)
+                is Set<*> -> {
+                    if (value.any { it !is String }) {
+                        Log.e(TAG, "Unsupported preference set for key $key")
+                        return false
+                    }
+                    editor.putStringSet(key, value.filterIsInstance<String>().toSet())
+                }
+                else -> {
+                    Log.e(TAG, "Unsupported preference type for key $key")
+                    return false
+                }
+            }
+        }
+        return editor.commit() && migrationPrefs.edit().putBoolean(MIGRATION_COMPLETE, true).commit()
     }
 
     fun setPreference(name: String?, value: Any?, context: Context) {

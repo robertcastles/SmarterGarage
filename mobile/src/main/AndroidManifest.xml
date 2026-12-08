@@ -9,11 +9,9 @@
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
-    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- FOREGROUND_SERVICE + CONNECTED_DEVICE for GarageAutoForegroundService
          connectedDevice type tells Samsung Freecess/MARs the app has an active IoT link,
          preventing aggressive process freezing and network traffic blocking -->
@@ -33,7 +31,6 @@
         android:allowBackup="false"
         android:fullBackupContent="@xml/backup_rules"
         android:dataExtractionRules="@xml/data_extraction_rules"
-        android:exported="true"
         android:icon="@drawable/smarter_garage_svg"
         android:label="@string/app_name"
         android:name=".SGAutoApp"

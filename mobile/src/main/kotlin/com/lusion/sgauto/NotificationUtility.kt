@@ -193,9 +193,9 @@ object NotificationUtility {
         val intent = Intent(context, MainActivity::class.java)
         val pendingNotificationIntent = PendingIntent.getActivity(
             context,
-            System.currentTimeMillis().toInt(),
+            0,
             intent,
-            PendingIntent.FLAG_MUTABLE
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
 //        PendingIntent pendingAutoNotificationIntent = PendingIntent.getActivity(context, 0, notificationIntent, PendingIntent.FLAG_IMMUTABLE);

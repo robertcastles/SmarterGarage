@@ -2,11 +2,9 @@ package com.lusion.sgauto
 
 import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.ServiceConnection
 import android.content.SharedPreferences
 import android.content.SharedPreferences.OnSharedPreferenceChangeListener
 import android.content.pm.PackageManager
@@ -14,7 +12,6 @@ import android.location.Location
 import android.location.LocationListener
 import android.os.Build
 import android.os.Bundle
-import android.os.IBinder
 import android.util.Log
 import android.view.Menu
 import android.view.MenuItem
@@ -85,7 +82,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.localbroadcastmanager.content.LocalBroadcastManager
 import com.google.android.gms.tasks.OnCompleteListener
 import com.google.android.gms.tasks.Task
 import com.lusion.sgauto.GarageUtility.GarageCommand
@@ -98,7 +94,6 @@ import com.lusion.sgauto.GarageUtility.sendGarageCommand
 import com.lusion.sgauto.GeofenceErrorMessages.Companion.getErrorString
 import com.lusion.sgauto.GeofenceUtility.enableGeofence
 import com.lusion.sgauto.GeofenceUtility.logGeofence
-import com.lusion.sgauto.LocationServiceUpdate.LocalBinder
 import com.lusion.sgauto.LusionUtility.showSnackbar
 import com.lusion.sgauto.NotificationUtility.LOCATION_PERMISSIONS_ISSUE
 import com.lusion.sgauto.NotificationUtility.dismissNotification
@@ -130,25 +125,9 @@ class MainActivity : AppCompatActivity(), LocationListener, OnSharedPreferenceCh
     private val debugViewState = mutableStateOf(false)
     private val emptyLog: List<String>? = null
     private val logMessages = mutableStateOf(emptyLog)
-    private var mService: LocationServiceUpdate? = null
     private var locationSubscription: AutoCloseable? = null
 
-    private var myLocationServiceBroadcastReceiver: MyLocationServiceBroadcastReceiver? = null
     private var uiReceiverRegistered = false
-    private var mBound = false
-    private val mServiceConnection: ServiceConnection = object : ServiceConnection {
-        override fun onServiceConnected(name: ComponentName, service: IBinder) {
-            val binder = service as LocalBinder
-            mService = binder.service
-            mBound = true
-            Log.i(TAG, "onServiceConnected: $mService")
-        }
-
-        override fun onServiceDisconnected(name: ComponentName) {
-            mService = null
-            mBound = false
-        }
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -182,18 +161,13 @@ class MainActivity : AppCompatActivity(), LocationListener, OnSharedPreferenceCh
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerBroadcastReceivers()
-        } else {
-            // Older version registration logic if different
-            initializeLocationServiceBroadcastReceiver()
-            registerLocalBroadcastReceiver()
+            registerUiMessageBroadcastReceiver()
         }
 
         updateGarageStatus()
         handleDebugMode()
         updateRadius(this)
         updateGeofenceStatus()
-        handleForegroundUpdates()
 
         handleGarageAnimation()
     }
@@ -208,40 +182,8 @@ class MainActivity : AppCompatActivity(), LocationListener, OnSharedPreferenceCh
             Log.w(TAG, "onPermissionsGranted: permissions not fully granted")
             return
         }
-        bindLocationServiceIfNeeded()
         startLocationUpdates()
         enableGeofence(this)
-    }
-
-    @SuppressLint("MissingPermission")
-    private fun bindLocationServiceIfNeeded() {
-        if (!mBound) {
-            bindService(
-                Intent(this, LocationServiceUpdate::class.java), mServiceConnection,
-                BIND_AUTO_CREATE
-            )
-        }
-    }
-
-    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
-    private fun registerBroadcastReceivers() {
-        initializeLocationServiceBroadcastReceiver()
-        registerLocalBroadcastReceiver()
-        registerUiMessageBroadcastReceiver()
-    }
-
-    private fun initializeLocationServiceBroadcastReceiver() {
-        if (myLocationServiceBroadcastReceiver == null) {
-            Log.i(TAG, "onResume: initialize myLocationServiceBroadcastReceiver")
-            myLocationServiceBroadcastReceiver = MyLocationServiceBroadcastReceiver()
-        }
-    }
-
-    private fun registerLocalBroadcastReceiver() {
-        LocalBroadcastManager.getInstance(this).registerReceiver(
-            myLocationServiceBroadcastReceiver!!,
-            IntentFilter(LocationServiceUpdate.ACTION_BROADCAST)
-        )
     }
 
     @RequiresApi(Build.VERSION_CODES.TIRAMISU)
@@ -295,15 +237,6 @@ class MainActivity : AppCompatActivity(), LocationListener, OnSharedPreferenceCh
             setPreference("radius", INITIAL_RADIUS, context)
         }
         radius?.let { showRadius(it) }
-    }
-
-    private fun handleForegroundUpdates() {
-        val foregroundUpdates = getPreference("foreground_updates", Boolean::class.java, applicationContext) as Boolean?
-        if (foregroundUpdates == true) {
-            requestForegroundUpdates(this)
-        } else {
-            mService?.removeLocationUpdates()
-        }
     }
 
     private fun handleGarageAnimation() {
@@ -365,17 +298,6 @@ class MainActivity : AppCompatActivity(), LocationListener, OnSharedPreferenceCh
                 Log.e(TAG, "onPause: error, " + e.message)
             }
         }
-        if (myLocationServiceBroadcastReceiver != null) try {
-            LocalBroadcastManager.getInstance(this).unregisterReceiver(
-                myLocationServiceBroadcastReceiver!!
-            )
-        } catch (e: Exception) {
-            Log.e(TAG, "onPause: error, " + e.message)
-        }
-        if (mBound) {
-            unbindService(mServiceConnection)
-            mBound = false
-        }
     }
 
 
@@ -393,17 +315,6 @@ class MainActivity : AppCompatActivity(), LocationListener, OnSharedPreferenceCh
             } catch (e: Exception) {
                 Log.w(TAG, "onStop: warning, uiMessageBroadcastReceiver ${e.message}")
             }
-        }
-        if (myLocationServiceBroadcastReceiver != null) try {
-            LocalBroadcastManager.getInstance(this).unregisterReceiver(
-                myLocationServiceBroadcastReceiver!!
-            )
-        } catch (e: Exception) {
-            Log.w(TAG, "onStop: warning, myLocationServiceBroadcastReceiver ${e.message}")
-        }
-        if (mBound) {
-            unbindService(mServiceConnection)
-            mBound = false
         }
         getSharedPreferences(this)
             .unregisterOnSharedPreferenceChangeListener(this)
@@ -436,21 +347,6 @@ class MainActivity : AppCompatActivity(), LocationListener, OnSharedPreferenceCh
         geofenceStatusText.value = message
     }
 
-    private fun requestForegroundUpdates(context: Context) {
-        Log.d(TAG, "requestForegroundUpdates")
-        setPreference(
-            "foreground_updates",
-            true,
-            context
-        )
-        if (mService != null) mService!!.requestLocationUpdates()
-        else
-            Log.d(
-                TAG,
-                "requestForegroundUpdates: mService was null, not doing requestLocationUpdates",
-            )
-    }
-
     @Deprecated("Deprecated in Java")
     override fun onRequestPermissionsResult(
         requestCode: Int, permissions: Array<String>,
@@ -472,21 +368,6 @@ class MainActivity : AppCompatActivity(), LocationListener, OnSharedPreferenceCh
                     showSnackbar(this, "Nearby devices access granted")
                 }
             }
-        }
-    }
-
-    private inner class MyLocationServiceBroadcastReceiver : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) {
-            Log.i(TAG, "myLocationServiceBroadcastReceiver.onReceive")
-            val location: Location? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                intent.getParcelableExtra(
-                    LocationServiceUpdate.EXTRA_LOCATION,
-                    Location::class.java
-                )
-            } else {
-                intent.getParcelableExtra(LocationServiceUpdate.EXTRA_LOCATION)
-            }
-            location?.let { updateLocationDisplayAndShowDistance(it) }
         }
     }
 

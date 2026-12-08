@@ -54,7 +54,6 @@ preference-ktx = { module = "androidx.preference:preference-ktx", version.ref = 
 retrofit = { module = "com.squareup.retrofit2:retrofit", version.ref = "retrofit" }
 ui-tooling = { module = "androidx.compose.ui:ui-tooling", version.ref = "compose" }
 ui-tooling-preview = { module = "androidx.compose.ui:ui-tooling-preview", version.ref = "compose" }
-ui-tooling-preview-android = { module = "androidx.compose.ui:ui-tooling-preview-android", version.ref = "compose" }
 work-runtime-ktx = { module = "androidx.work:work-runtime-ktx", version.ref = "workRuntimeKtx" }
 test-runner = { module = "androidx.test:runner", version.ref = "testRunner" }
 test-junit = { module = "androidx.test.ext:junit", version.ref = "testJunit" }

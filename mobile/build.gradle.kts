@@ -134,7 +134,6 @@ dependencies {
     implementation(libs.preference.ktx)
     debugImplementation(libs.ui.tooling)
     implementation(libs.ui.tooling.preview)
-    implementation(libs.ui.tooling.preview.android)
     implementation(libs.work.runtime.ktx)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

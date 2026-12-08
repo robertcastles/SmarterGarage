@@ -22,9 +22,11 @@ object LusionUtility {
     var personal_access_token: String = ""
     var resumeFlag = false
 
+    private const val MAX_ICON_SIZE_PX = 256
+
     /** Cache for Bitmaps rasterized from vector drawables (keyed by resource ID).
-     *  Avoids re-allocating ~1.4MB per icon on every notification update. */
-    private val bitmapCache = android.util.LruCache<Int, Bitmap>(6) // 5 status icons + app icon
+     *  Avoids re-allocating bitmaps on every notification or Auto screen update. */
+    private val bitmapCache = android.util.LruCache<Int, Bitmap>(6) // 5 status icons + geofence icon
 
     private val GUID_PATTERN: Pattern =
         Pattern.compile("^[{]?[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}[}]?$")
@@ -67,7 +69,18 @@ object LusionUtility {
 
         val drawable = ContextCompat.getDrawable(context, drawableId) ?: return null
 
-        return createBitmap(drawable.intrinsicWidth, drawable.intrinsicHeight).apply {
+        val intrinsicWidth = drawable.intrinsicWidth.takeIf { it > 0 } ?: MAX_ICON_SIZE_PX
+        val intrinsicHeight = drawable.intrinsicHeight.takeIf { it > 0 } ?: MAX_ICON_SIZE_PX
+        val maxDim = maxOf(intrinsicWidth, intrinsicHeight)
+        val (targetWidth, targetHeight) = if (maxDim > MAX_ICON_SIZE_PX) {
+            val scale = MAX_ICON_SIZE_PX.toFloat() / maxDim
+            (intrinsicWidth * scale).toInt().coerceAtLeast(1) to
+                (intrinsicHeight * scale).toInt().coerceAtLeast(1)
+        } else {
+            intrinsicWidth to intrinsicHeight
+        }
+
+        return createBitmap(targetWidth, targetHeight).apply {
             Canvas(this).apply {
                 drawable.setBounds(0, 0, width, height)
                 drawColor(Color.TRANSPARENT)

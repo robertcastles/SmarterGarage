@@ -69,6 +69,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.layout.ContentScale
@@ -674,10 +675,11 @@ class MainActivity : AppCompatActivity(), LocationListener, OnSharedPreferenceCh
 
             SideEffect {
                 val window = this@MainActivity.window
+                val surfaceArgb = surfaceColor.toArgb()
                 @Suppress("DEPRECATION")
-                window.statusBarColor = surfaceColor.hashCode()
+                window.statusBarColor = surfaceArgb
                 @Suppress("DEPRECATION")
-                window.navigationBarColor = surfaceColor.hashCode()
+                window.navigationBarColor = surfaceArgb
                 androidx.core.view.WindowInsetsControllerCompat(window, window.decorView).apply {
                     isAppearanceLightStatusBars = !darkTheme
                     isAppearanceLightNavigationBars = !darkTheme

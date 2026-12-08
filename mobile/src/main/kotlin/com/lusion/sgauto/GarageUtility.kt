@@ -283,13 +283,14 @@ object GarageUtility {
                 Log.w(TAG, "Assistant command expired before dispatch")
                 false
             } else {
-                AssistantRequestPolicy.dispatchWithinDeadline(remaining) {
+                val result = AssistantRequestPolicy.dispatchWithinDeadline(remaining) {
                     dispatchGarageCommand(context.applicationContext, command, expectedDeviceId)
-                } ?: run {
-                    Log.w(TAG, "Assistant command timed out; delivery is uncertain and will not be retried")
-                    GarageStatusWorker.runNow(context.applicationContext, "Assistant-command-uncertain")
-                    false
                 }
+                if (result != true) {
+                    Log.w(TAG, "Assistant command was not confirmed; checking status without retrying")
+                    GarageStatusWorker.runAfterUncertainAssistantCommand(context.applicationContext)
+                }
+                result == true
             }
         }
     }

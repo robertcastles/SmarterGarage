@@ -15,6 +15,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.lusion.sgauto.Constants.MAX_GARAGE_POLLING_TIME
+import com.lusion.sgauto.Constants.GARAGE_ACTION_POLLING_DELAY
 import com.lusion.sgauto.GarageUtility.monitorGarageStatus
 import com.lusion.sgauto.GarageUtility.GarageStatus
 import com.lusion.sgauto.NotificationUtility.refreshNotificationBasedOnGeofence
@@ -292,6 +293,20 @@ class GarageStatusWorker(
                     .enqueueUniqueWork("GarageStatusAfterGeofence", ExistingWorkPolicy.KEEP, request)
             } catch (e: IllegalStateException) {
                 Log.w(TAG, "Geofence correction status check unavailable: ${e.message}")
+            }
+        }
+
+        fun runAfterUncertainAssistantCommand(context: Context) {
+            if (!isWorkManagerAvailable(context)) return
+            try {
+                val request = OneTimeWorkRequestBuilder<GarageStatusWorker>()
+                    .setConstraints(connectedNetworkConstraints)
+                    .setInitialDelay(GARAGE_ACTION_POLLING_DELAY, TimeUnit.MILLISECONDS)
+                    .setInputData(workDataOf(KEY_SOURCE to "Assistant-command-uncertain"))
+                    .build()
+                WorkManager.getInstance(context).enqueue(request)
+            } catch (e: IllegalStateException) {
+                Log.w(TAG, "Assistant command status check unavailable: ${e.message}")
             }
         }
 

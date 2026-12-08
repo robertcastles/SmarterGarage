@@ -71,6 +71,8 @@ object NotificationUtility {
     private var arrivalEvaluationStatus: GarageStatus? = null
     private val carStatusConfirmation = AutoStatusConfirmation()
     private var carStatusIsLastKnown = false
+    // Accessed under the NotificationUtility monitor, including delayed handoffs.
+    private val phoneHandoffGate = NotificationHandoffGate()
 
     @Synchronized
     fun beginCarSession() {
@@ -486,6 +488,7 @@ object NotificationUtility {
         setLastNotificationStatus(appContext, status)
         if (!LusionUtility.isInCarSession) {
             clearCarSessionNotification(appContext)
+            phoneHandoffGate.advance()
             NotificationManagerCompat.from(appContext).notify(garageNotificationId(appContext), phoneNotification)
             return phoneNotification
         }
@@ -564,7 +567,10 @@ object NotificationUtility {
     }
     @SuppressLint("MissingPermission")
     private fun retirePhoneStatus(context: Context) {
-        GarageAutoForegroundService.handOffStatusNotificationIfOwned()
+        val token = phoneHandoffGate.advance()
+        GarageAutoForegroundService.handOffStatusNotificationIfOwned {
+            phoneHandoffGate.isCurrent(token)
+        }
         NotificationManagerCompat.from(context).cancel(garageNotificationId(context))
         GarageNotificationGroup.clearLegacySummary(context)
     }
@@ -573,7 +579,10 @@ object NotificationUtility {
     fun dismissNotification(context: Context) {
         Log.e(TAG, "dismissNotification")
         clearCarSessionNotification(context)
-        GarageAutoForegroundService.handOffStatusNotificationIfOwned()
+        val token = phoneHandoffGate.advance()
+        GarageAutoForegroundService.handOffStatusNotificationIfOwned {
+            phoneHandoffGate.isCurrent(token)
+        }
         NotificationManagerCompat.from(context).cancel(garageNotificationId(context))
         GarageNotificationGroup.clearLegacySummary(context)
     }

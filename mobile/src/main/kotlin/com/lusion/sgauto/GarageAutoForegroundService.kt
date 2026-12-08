@@ -109,14 +109,16 @@ class GarageAutoForegroundService : Service() {
     }
 
     @SuppressLint("MissingPermission")
-    private fun switchToMonitoringNotificationIfOwningStatus() {
+    private fun switchToMonitoringNotificationIfOwningStatus(isCurrent: () -> Boolean) {
         serviceScope.launch {
-            if (activeForegroundNotificationId != garageNotificationId) return@launch
-            try {
-                promoteForeground(fgServiceNotificationId, buildMonitoringNotification())
-                Log.i(TAG, "Handed off status notification to monitoring notification")
-            } catch (e: Exception) {
-                Log.w(TAG, "Could not hand off status notification: ${e.message}")
+            synchronized(NotificationUtility) {
+                if (!isCurrent() || activeForegroundNotificationId != garageNotificationId) return@synchronized
+                try {
+                    promoteForeground(fgServiceNotificationId, buildMonitoringNotification())
+                    Log.i(TAG, "Handed off status notification to monitoring notification")
+                } catch (e: Exception) {
+                    Log.w(TAG, "Could not hand off status notification: ${e.message}")
+                }
             }
         }
     }
@@ -526,8 +528,8 @@ class GarageAutoForegroundService : Service() {
          * If the foreground service currently owns the phone status notification (id=1),
          * hands it off to the monitoring notification so the caller can retire/dismiss id=1.
          */
-        fun handOffStatusNotificationIfOwned() {
-            activeInstance?.switchToMonitoringNotificationIfOwningStatus()
+        fun handOffStatusNotificationIfOwned(isCurrent: () -> Boolean) {
+            activeInstance?.switchToMonitoringNotificationIfOwningStatus(isCurrent)
         }
 
         /**
@@ -615,7 +617,6 @@ class GarageAutoForegroundService : Service() {
 
     }
 }
-
 
 
 

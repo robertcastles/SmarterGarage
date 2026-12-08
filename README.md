@@ -89,15 +89,13 @@ never the production PAT. Diagnostic pings use no bearer token and have a separa
 client. Existing test servers requiring the PAT must switch to a test credential.
 
 Run `:mobile:compileDebugKotlin :mobile:testDebugUnitTest :mobile:lintDebug` for
-quality validation. GitHub CI runs these debug-only tasks with disposable Firebase
-configuration, unsuitable for a working Firebase deployment. See [QUALITY_PLAN.md](QUALITY_PLAN.md)
-for implementation progress and required device checks.
+local quality validation. GitHub Actions is disabled for this repository. See
+[QUALITY_PLAN.md](QUALITY_PLAN.md) for implementation progress and required device checks.
 
 ### Privacy defaults
 
-Firebase Analytics and Crashlytics SDKs remain included, but automatic collection
-is disabled by default in the manifest. This does not remove the SDKs or erase
-previously uploaded data. There is currently no in-app telemetry opt-in control.
+Firebase Crashlytics collection is enabled in the manifest; Analytics collection
+is disabled. There is currently no in-app telemetry opt-in control.
 SmartThings requests still communicate with SmartThings; enabling diagnostic
 pings sends device/status information to the chosen test endpoint.
 

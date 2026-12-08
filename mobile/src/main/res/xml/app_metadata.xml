@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AppFunctionAppMetadata xmlns:app="http://schemas.android.com/apk/res-auto"
+    app:instructions="Smarter Garage controls the single SmartThings garage door selected in its settings. It provides fresh garage status and requests to open or close with explicit user confirmation on an unlocked phone. Never use commands as automation or infer a toggle."
+    app:displayDescription="Control and check your selected garage door. Opening and closing require confirmation." />

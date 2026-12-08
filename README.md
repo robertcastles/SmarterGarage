@@ -42,8 +42,9 @@ commands that have not yet started. It cannot undo an already dispatched command
 On supported Android 16+ devices, Jetpack AppFunctions exposes `openGarage`,
 `closeGarage`, and `getGarageStatus` for the single selected garage. OPEN/CLOSE
 return a one-shot confirmation intent: the assistant must launch it and the user
-must confirm on an unlocked phone within two minutes. No unattended or locked-screen
-movement is supported. A changed selected device invalidates the request. Submission
+must confirm on an unlocked phone within two minutes. The command must also begin
+within that window and before a reboot, or it is discarded. No unattended or
+locked-screen movement is supported. A changed selected device invalidates the request. Submission
 means queued, not physical completion; check status to confirm movement. A fresh
 status response includes its API receipt time; failed/skipped/timed-out queries
 return **unconfirmed**, never cached state presented as current.

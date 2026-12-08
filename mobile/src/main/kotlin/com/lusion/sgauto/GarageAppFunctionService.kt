@@ -4,6 +4,7 @@ import android.app.KeyguardManager
 import android.app.PendingIntent
 import android.content.Intent
 import android.os.SystemClock
+import android.provider.Settings
 import androidx.annotation.RequiresApi
 import androidx.appfunctions.AppFunctionDeclaration
 import androidx.appfunctions.AppFunctionNotSupportedException
@@ -86,6 +87,8 @@ abstract class BaseGarageAppFunctionService : AppFunctionService() {
             putExtra(GarageVoiceConfirmationActivity.EXTRA_COMMAND, command.name)
             putExtra(GarageVoiceConfirmationActivity.EXTRA_DEVICE, GarageUtility.garage_access_key)
             putExtra(GarageVoiceConfirmationActivity.EXTRA_CREATED_AT, SystemClock.elapsedRealtime())
+            putExtra(GarageVoiceConfirmationActivity.EXTRA_BOOT_COUNT,
+                Settings.Global.getInt(contentResolver, Settings.Global.BOOT_COUNT, -1))
         }
         val pendingIntent = PendingIntent.getActivity(
             this, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_ONE_SHOT,

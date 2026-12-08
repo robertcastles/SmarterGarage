@@ -267,11 +267,46 @@ object GarageUtility {
     suspend fun sendGarageCommandSuspend(context: Context, command: GarageCommand): Boolean =
         commandExecutor.execute { dispatchGarageCommand(context.applicationContext, command) }
 
-    private suspend fun dispatchGarageCommand(context: Context, command: GarageCommand): Boolean {
+    internal suspend fun sendAssistantGarageCommandSuspend(
+        context: Context,
+        command: GarageCommand,
+        expectedDeviceId: String,
+        canDispatch: () -> Boolean,
+        remainingTimeMillis: () -> Long
+    ): Boolean = commandExecutor.execute {
+        if (!canDispatch()) {
+            Log.w(TAG, "Assistant command expired or is no longer authorized")
+            false
+        } else {
+            val remaining = remainingTimeMillis()
+            if (remaining <= 0L) {
+                Log.w(TAG, "Assistant command expired before dispatch")
+                false
+            } else {
+                AssistantRequestPolicy.dispatchWithinDeadline(remaining) {
+                    dispatchGarageCommand(context.applicationContext, command, expectedDeviceId)
+                } ?: run {
+                    Log.w(TAG, "Assistant command timed out; delivery is uncertain and will not be retried")
+                    GarageStatusWorker.runNow(context.applicationContext, "Assistant-command-uncertain")
+                    false
+                }
+            }
+        }
+    }
+
+    private suspend fun dispatchGarageCommand(
+        context: Context,
+        command: GarageCommand,
+        expectedDeviceId: String? = null
+    ): Boolean {
         try {
             if (!validGarageTokens(context)) return false
 
             val garageAccessKey = getPreference("garage_device_id", String::class.java, context) as String
+            if (expectedDeviceId != null && garageAccessKey != expectedDeviceId) {
+                Log.w(TAG, "Assistant command rejected: selected garage changed")
+                return false
+            }
 
             val commandRequest = GarageCommandRequest(
                 commands = listOf(

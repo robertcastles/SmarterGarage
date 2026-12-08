@@ -3,6 +3,7 @@ package com.lusion.sgauto
 import android.app.KeyguardManager
 import android.os.Bundle
 import android.os.SystemClock
+import android.provider.Settings
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -50,6 +51,8 @@ class GarageVoiceConfirmationActivity : AppCompatActivity() {
                         "ACTION" to command.name,
                         EXTRA_ASSISTANT to true,
                         EXTRA_DEVICE to intent.getStringExtra(EXTRA_DEVICE),
+                        EXTRA_CREATED_AT to intent.getLongExtra(EXTRA_CREATED_AT, -1L),
+                        EXTRA_BOOT_COUNT to intent.getIntExtra(EXTRA_BOOT_COUNT, -1),
                     ))
                     .build()
                 lifecycleScope.launch {
@@ -80,7 +83,7 @@ class GarageVoiceConfirmationActivity : AppCompatActivity() {
     private fun canSubmit(): Boolean {
         val createdAt = intent.getLongExtra(EXTRA_CREATED_AT, -1L)
         val configured = PreferenceUtility.getAccessKey(this)
-        return AssistantRequestPolicy.canConfirm(
+        return AssistantRequestPolicy.canDispatch(
             enabled = PreferenceUtility.isAiAssistantEnabled(this),
             unlocked = getSystemService(KeyguardManager::class.java)?.isDeviceLocked == false,
             configured = configured,
@@ -88,6 +91,8 @@ class GarageVoiceConfirmationActivity : AppCompatActivity() {
             requestedDevice = intent.getStringExtra(EXTRA_DEVICE),
             createdAt = createdAt,
             now = SystemClock.elapsedRealtime(),
+            requestBoot = intent.getIntExtra(EXTRA_BOOT_COUNT, -1),
+            currentBoot = Settings.Global.getInt(contentResolver, Settings.Global.BOOT_COUNT, -1),
         )
     }
 
@@ -102,6 +107,7 @@ class GarageVoiceConfirmationActivity : AppCompatActivity() {
         const val EXTRA_DEVICE = "assistant_device"
         const val EXTRA_ASSISTANT = "assistant_request"
         const val EXTRA_CREATED_AT = "assistant_created_at"
+        const val EXTRA_BOOT_COUNT = "assistant_boot_count"
         private const val STATE_CONSUMED = "assistant_consumed"
     }
 }

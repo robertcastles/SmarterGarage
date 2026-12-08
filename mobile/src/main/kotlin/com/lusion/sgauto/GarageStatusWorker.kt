@@ -115,17 +115,6 @@ class GarageStatusWorker(
             }
         }
 
-        // Self-heal against a dropped OS geofence broadcast (e.g. Samsung battery
-        // management silently killing the transition delivery) by cross-checking
-        // actual last-known location vs the cached geofence state. Must run BEFORE
-        // refreshNotificationBasedOnGeofence so a correction is reflected immediately
-        // instead of on the NEXT 15-minute cycle.
-        try {
-            GeofenceUtility.reconcileGeofenceStateWithLocation(applicationContext)
-        } catch (e: Exception) {
-            Log.w(TAG, "reconcileGeofenceStateWithLocation failed: ${e.message}")
-        }
-
         // Refresh notification once after all attempts complete (not per-attempt)
         refreshNotificationBasedOnGeofence(applicationContext)
 
@@ -263,6 +252,7 @@ class GarageStatusWorker(
         ) {
             if (!isWorkManagerAvailable(context)) return
             try {
+                GeofenceReconciliationWorker.runNow(context)
                 val workRequest = OneTimeWorkRequestBuilder<GarageStatusWorker>()
                     .setConstraints(connectedNetworkConstraints)
                     .setInputData(
@@ -286,6 +276,25 @@ class GarageStatusWorker(
             }
         }
 
+        fun runAfterGeofenceCorrection(context: Context) {
+            if (!isWorkManagerAvailable(context)) return
+            try {
+                val request = OneTimeWorkRequestBuilder<GarageStatusWorker>()
+                    .setConstraints(connectedNetworkConstraints)
+                    .setInputData(
+                        workDataOf(
+                            KEY_SOURCE to "GeofenceSelfHeal",
+                            KEY_ALLOW_FOREGROUND_ESCALATION to false
+                        )
+                    )
+                    .build()
+                WorkManager.getInstance(context)
+                    .enqueueUniqueWork("GarageStatusAfterGeofence", ExistingWorkPolicy.KEEP, request)
+            } catch (e: IllegalStateException) {
+                Log.w(TAG, "Geofence correction status check unavailable: ${e.message}")
+            }
+        }
+
         fun scheduleGarageStatusWork(
             context: Context,
             source: String,
@@ -296,6 +305,7 @@ class GarageStatusWorker(
 
             if (!isWorkManagerAvailable(context)) return
             try {
+                GeofenceReconciliationWorker.schedule(context)
                 val workRequest = PeriodicWorkRequestBuilder<GarageStatusWorker>(
                     15, TimeUnit.MINUTES
                 )

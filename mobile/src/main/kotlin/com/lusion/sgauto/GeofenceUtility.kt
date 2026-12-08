@@ -371,13 +371,16 @@ object GeofenceUtility {
      * periodic WorkManager execution alone does not provide a recovery deadline.
      */
     @SuppressLint("MissingPermission")
-    suspend fun reconcileGeofenceStateWithLocation(context: Context) = reconciliationMutex.withLock {
+    suspend fun reconcileGeofenceStateWithLocation(
+        context: Context,
+        requestStatusAfterCorrection: Boolean = true
+    ): Boolean = reconciliationMutex.withLock {
         val appContext = context.applicationContext
         if (!permissionGranted(appContext, Manifest.permission.ACCESS_FINE_LOCATION) &&
             !permissionGranted(appContext, Manifest.permission.ACCESS_COARSE_LOCATION)) {
-            return@withLock
+            return@withLock false
         }
-        val homeLocation = getHomeLocation(appContext) ?: return@withLock
+        val homeLocation = getHomeLocation(appContext) ?: return@withLock false
         val radius = (getPreference("radius", Int::class.java, appContext) as? Int) ?: 500
 
         val fusedLocationClient = LocationUtility.initializeLocationClient(appContext)
@@ -405,7 +408,7 @@ object GeofenceUtility {
             cancellation.cancel()
         } ?: run {
             Log.w(TAG, "reconcileGeofenceStateWithLocation: no current fix; retaining geofence state")
-            return@withLock
+            return@withLock false
         }
 
         val results = FloatArray(3)
@@ -437,8 +440,11 @@ object GeofenceUtility {
             NotificationUtility.refreshNotificationBasedOnGeofence(appContext)
             // An EXIT can retain a cached OPEN/CLOSING card. Confirm the door on both
             // directions so that a physically closed door does not leave that card up.
-            GarageUtility.makeStatusRequest(appContext, ignoreTimers = true, "GeofenceSelfHeal-$correctedState")
+            if (requestStatusAfterCorrection) {
+                GarageUtility.makeStatusRequest(appContext, ignoreTimers = true, "GeofenceSelfHeal-$correctedState")
+            }
         }
+        correctedState != null
     }
 
     /**

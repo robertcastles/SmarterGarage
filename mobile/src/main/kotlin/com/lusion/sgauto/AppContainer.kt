@@ -32,7 +32,12 @@ object AppContainer {
     val defaultScope: CoroutineScope
         get() = CoroutineScope(appSupervisor + defaultDispatcher)
 
+    @Volatile
+    var rateLimiter: SmartThingsRateLimiter = SmartThingsRateLimiter(clock)
+        internal set
+
     fun initialize(clock: AppClock = SystemAppClock) {
         this.clock = clock
+        this.rateLimiter = SmartThingsRateLimiter(clock)
     }
 }

@@ -100,101 +100,33 @@ object GarageUtility {
         consecutiveNetworkErrors = 0
     }
 
-    // ---- SmartThings HTTP 429 (Too Many Requests) backoff ----
-    // Observed in the wild: our polling loops (foreground service @ ~1.1s/tick,
-    // background monitor thread) can burn through SmartThings' short-window request
-    // quota (their error body reports things like "attempt 11 limit 10 - retry in
-    // 44239 millis") and then keep hammering the API every ~1-2s anyway, which just
-    // re-triggers the same 429 over and over. That rapid-fire failure streak is what
-    // was flipping the status to UNKNOWN within a few seconds of monitoring starting
-    // (geofence entry / Android Auto connect) — NOT an actual connectivity problem.
-    // Once we see a 429, respect the server's requested retry delay and suspend ALL
-    // status polling (foreground + background) until it elapses, instead of treating
-    // it like a generic transient error.
-    @Volatile private var rateLimitedUntilMs: Long = 0L
-    private const val DEFAULT_RATE_LIMIT_BACKOFF_MS = 15_000L
-    private const val MAX_RATE_LIMIT_BACKOFF_MS = 90_000L
+    // ---- SmartThings HTTP 429 backoff & proactive client-side request budget ----
+    // Delegated to AppContainer.rateLimiter (SmartThingsRateLimiter) so the token
+    // bucket and 429 backoff share one injectable-clock implementation.
 
     /** True if we're currently inside a SmartThings-imposed 429 backoff window. */
-    fun isRateLimited(): Boolean = System.currentTimeMillis() < rateLimitedUntilMs
+    fun isRateLimited(): Boolean = AppContainer.rateLimiter.isRateLimited()
 
     /** Milliseconds remaining in the current 429 backoff window (0 if not rate-limited). */
-    fun rateLimitRemainingMs(): Long = (rateLimitedUntilMs - System.currentTimeMillis()).coerceAtLeast(0L)
-
-    /** Parses SmartThings' "...retry in 44239 millis" hint out of a 429 error body, if present. */
-    private fun parseRetryAfterMillis(errorBody: String?): Long? =
-        errorBody?.let { Regex("retry in (\\d+) millis").find(it)?.groupValues?.get(1)?.toLongOrNull() }
+    fun rateLimitRemainingMs(): Long = AppContainer.rateLimiter.rateLimitRemainingMs()
 
     /** Records a 429 response and starts/extends the backoff window accordingly. */
     private fun handleRateLimited(source: String, responseBody: String?) {
-        val retryMs = (parseRetryAfterMillis(responseBody) ?: DEFAULT_RATE_LIMIT_BACKOFF_MS)
-            .coerceIn(1_000L, MAX_RATE_LIMIT_BACKOFF_MS)
-        val until = System.currentTimeMillis() + retryMs
-        if (until > rateLimitedUntilMs) rateLimitedUntilMs = until
+        val retryMs = AppContainer.rateLimiter.recordRateLimited(responseBody)
         Log.w(TAG, "$source: HTTP 429 from SmartThings, backing off ${retryMs}ms (all polling paused)")
     }
 
-    // ---- Proactive client-side request budget (stay under SmartThings' ~10 req/min quota) ----
-    // The reactive 429 backoff above only kicks in AFTER we've already been rejected — but a
-    // SINGLE poller alone can blow through a 10-requests-per-minute quota on its own: the
-    // foreground service's "fast" phase ticks every ~1.1s (~54 req/min), and even the
-    // "medium" phase (5s ticks, ~12 req/min) is still over the limit. Rather than waiting to
-    // get punished with a 429 (which imposes a much longer server-dictated backoff, up to
-    // MAX_RATE_LIMIT_BACKOFF_MS), self-throttle our own outgoing requests.
-    //
-    // Modeled as a continuously-refilling TOKEN BUCKET rather than either a fixed-window
-    // "burst N then reset" bucket (which lets all N requests fire back-to-back and can still
-    // collide with the SERVER's own window boundary and trip a 429 — this is what a previous
-    // version did) or a rigid fixed minimum interval between EVERY single request (which fixed
-    // the 429s but made status feedback right after a user-initiated Open/Close command feel
-    // "stuck" for up to 6s at a time instead of animating through opening/closing). A token
-    // bucket gets the best of both: it never exceeds the same steady 10/min average over any
-    // window (so it's just as safe against 429s as the strict fixed-interval version), but a
-    // short burst of saved-up tokens lets the command + its first couple of confirmation polls
-    // go out almost immediately when the user is actively watching, then throttles back down to
-    // the steady rate for ongoing ambient monitoring. All request-issuing paths (status polls
-    // AND commands) share this gate since SmartThings' quota is per-token, not per code path.
-    private const val REQUEST_TOKEN_REFILL_MS = 7_000.0 // ~8.6 req/min — ~14% headroom below SmartThings' 10/min quota
-    private const val MAX_REQUEST_BURST_TOKENS = 2.0 // command + immediate confirmation poll; max 2 + floor(60/7) = 10 req in any 60s window
-    @Volatile private var requestTokens: Double = MAX_REQUEST_BURST_TOKENS
-    @Volatile private var lastTokenRefillAtMs: Long = System.currentTimeMillis()
-
-    @Synchronized
-    private fun refillTokens() {
-        val now = System.currentTimeMillis()
-        val elapsed = now - lastTokenRefillAtMs
-        if (elapsed <= 0) return
-        requestTokens = (requestTokens + elapsed / REQUEST_TOKEN_REFILL_MS).coerceAtMost(MAX_REQUEST_BURST_TOKENS)
-        lastTokenRefillAtMs = now
-    }
-
     /** Reserves the next request slot from the token bucket. Returns false if no token is currently available. */
-    @Synchronized
-    private fun tryReserveRequestSlot(): Boolean {
-        refillTokens()
-        if (requestTokens < 1.0) return false
-        requestTokens -= 1.0
-        return true
-    }
+    private fun tryReserveRequestSlot(): Boolean = AppContainer.rateLimiter.tryReserveSlot()
 
     /**
      * Deducts a token for a request that bypasses the gate (e.g. a user-initiated command) so
-     * subsequent polls still respect the shared budget. Allowed to go negative — a command sent
-     * while the bucket is already empty must still push out the next poll's wait time instead of
-     * effectively granting it a free token.
+     * subsequent polls still respect the shared budget.
      */
-    @Synchronized
-    private fun recordRequestSent() {
-        refillTokens()
-        requestTokens -= 1.0
-    }
+    private fun recordRequestSent() = AppContainer.rateLimiter.recordRequestSent()
 
     /** ms until the next request token is available (0 if one is available right now). Public so pollers can pace their own sleep instead of spinning uselessly against the gate. */
-    fun msUntilNextRequestSlot(): Long {
-        refillTokens()
-        if (requestTokens >= 1.0) return 0L
-        return ((1.0 - requestTokens) * REQUEST_TOKEN_REFILL_MS).toLong().coerceAtLeast(0L)
-    }
+    fun msUntilNextRequestSlot(): Long = AppContainer.rateLimiter.msUntilNextSlot()
 
     fun getDeviceName(): String {
         val manufacturer = Build.MANUFACTURER

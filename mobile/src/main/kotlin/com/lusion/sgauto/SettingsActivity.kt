@@ -194,6 +194,15 @@ class SettingsActivity : AppCompatActivity() {
             }
         }
 
+        private fun maskedTokenSummary(token: String?): String {
+            val trimmed = token?.trim().orEmpty()
+            return if (trimmed.length >= 4) {
+                "Configured (••••${trimmed.takeLast(4)})"
+            } else {
+                "Not set"
+            }
+        }
+
         override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
             mPreferenceFragmentCompat = this
             preferenceManager?.setStorageDeviceProtected()
@@ -213,6 +222,24 @@ class SettingsActivity : AppCompatActivity() {
                         } catch (_: android.content.ActivityNotFoundException) {
                             androidx.appcompat.app.AlertDialog.Builder(requireContext())
                                 .setMessage(url).setPositiveButton(android.R.string.ok, null).show()
+                        }
+                    }
+                    .setNeutralButton(R.string.smartthings_paste_test_token) { _, _ ->
+                        val clipboard = requireContext().getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                        val pasted = clipboard?.primaryClip?.getItemAt(0)?.coerceToText(requireContext())?.toString()?.trim().orEmpty()
+                        val patPref = findPreference<EditTextPreference>("personal_access_token")
+                        val garageLP = findPreference<ListPreference>("garage_device_id")
+                        if (patPref != null && LusionUtility.isValidGUID(pasted)) {
+                            patPref.text = pasted
+                            updateSmartThingsHelp(pasted)
+                            setPrefProps(PrefProps(null, patPref, maskedTokenSummary(pasted), R.drawable.checkmark))
+                            val appCtx = activity?.applicationContext
+                            if (appCtx != null && garageLP != null) {
+                                getGarageDevices(appCtx, garageLP)
+                            }
+                            android.widget.Toast.makeText(requireContext(), "Token saved — checking SmartThings devices...", android.widget.Toast.LENGTH_SHORT).show()
+                        } else {
+                            android.widget.Toast.makeText(requireContext(), "Clipboard does not contain a valid SmartThings token", android.widget.Toast.LENGTH_LONG).show()
                         }
                     }
                     .setNegativeButton(android.R.string.cancel, null)
@@ -333,28 +360,27 @@ class SettingsActivity : AppCompatActivity() {
                 // TODO: Add some validation to the provided token to confirm access and notify if garages are found
                 patETP.onPreferenceChangeListener =
                     Preference.OnPreferenceChangeListener { _: Preference, newValue: Any? ->
-                        updateSmartThingsHelp(newValue as? String)
-                        if (checkIfGUID(patETP, newValue as String)) {
-                            setPrefProps(PrefProps(null, patETP, "", R.drawable.checkmark))
+                        val tokenStr = (newValue as? String)?.trim().orEmpty()
+                        updateSmartThingsHelp(tokenStr)
+                        if (checkIfGUID(patETP, tokenStr)) {
+                            setPrefProps(PrefProps(null, patETP, maskedTokenSummary(tokenStr), R.drawable.checkmark))
                             val context = activity?.applicationContext
                             if (context != null) {
                                 getGarageDevices(context, garageDeviceLP)
                             }
-                            //                        setPrefProps(new PrefProps(null, auth_tokenETP, "✔", android.R.color.transparent));
                         } else setPrefProps(
                             PrefProps(
                                 null,
                                 patETP,
-                                "",
+                                "Not set",
                                 R.drawable.exclamation
                             )
                         )
                         true
                     }
                 if (checkIfGUID(patETP, patETP.text)) {
-                    setPrefProps(PrefProps(null, patETP, "", R.drawable.checkmark))
-                    //                    setPrefProps(new PrefProps(null, auth_tokenETP, "✔", android.R.color.transparent));
-                } else setPrefProps(PrefProps(null, patETP, "", R.drawable.exclamation))
+                    setPrefProps(PrefProps(null, patETP, maskedTokenSummary(patETP.text), R.drawable.checkmark))
+                } else setPrefProps(PrefProps(null, patETP, "Not set", R.drawable.exclamation))
                 patETP.setOnBindEditTextListener { editText: EditText ->
                     editText.hint = getString(R.string.personal_access_token_hint)
                     editText.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD

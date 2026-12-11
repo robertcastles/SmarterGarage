@@ -36,7 +36,7 @@ class SGAutoApp : Application() {
         AssistantFunctionAvailability.initialize(applicationContext)
         installForegroundServiceCrashGuard()
         logVersionInfo()
-        Log.i(TAG, "SGAutoApp onCreate")
+        Log.i(TAG, "SGAutoApp onCreate (${AppContainer.stateStore.diagnosticSummary(AppContainer.rateLimiter)})")
 
         // Firebase and WorkManager auto-initialize via their ContentProviders
         // (FirebaseInitProvider and WM-WrkMgrInitializer), so no manual init needed here.

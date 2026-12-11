@@ -82,9 +82,11 @@ class CarConnectionReceiver : BroadcastReceiver() {
             majorDeviceClass = majorClass,
             alreadyInCarSession = LusionUtility.isInCarSession
         )
-        Log.i(TAG, "Bluetooth connected ($source, majorClass=$majorClass, inCar=${LusionUtility.isInCarSession}) -> watch=$shouldWatch")
         if (shouldWatch) {
+            Log.i(TAG, "Bluetooth connected ($source, majorClass=$majorClass, inCar=${LusionUtility.isInCarSession}) -> watch=true")
             CarConnectionCheckWorker.enqueue(context, source)
+        } else {
+            Log.d(TAG, "Bluetooth connected ($source, majorClass=$majorClass, inCar=${LusionUtility.isInCarSession}) -> watch=false")
         }
     }
 

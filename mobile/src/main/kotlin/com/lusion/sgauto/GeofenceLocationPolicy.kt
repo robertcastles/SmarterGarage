@@ -2,6 +2,7 @@ package com.lusion.sgauto
 
 internal object GeofenceLocationPolicy {
     const val MAX_AGE_MS = 15_000L
+    const val BACKGROUND_MAX_AGE_MS = 5 * 60_000L
     const val MAX_ACCURACY_METERS = 100f
 
     fun inside(
@@ -10,9 +11,10 @@ internal object GeofenceLocationPolicy {
         distanceMeters: Float,
         radiusMeters: Int,
         fixTimeNanos: Long,
-        latestTransitionNanos: Long
+        latestTransitionNanos: Long,
+        maxAgeMs: Long = MAX_AGE_MS
     ): Boolean? {
-        if (ageMs !in 0..MAX_AGE_MS || accuracyMeters == null ||
+        if (ageMs !in 0..maxAgeMs || accuracyMeters == null ||
             !accuracyMeters.isFinite() || accuracyMeters < 0 ||
             accuracyMeters > MAX_ACCURACY_METERS ||
             !distanceMeters.isFinite() || distanceMeters < 0 || radiusMeters <= 0 ||

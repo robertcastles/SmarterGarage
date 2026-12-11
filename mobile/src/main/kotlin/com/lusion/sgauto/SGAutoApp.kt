@@ -26,6 +26,7 @@ class SGAutoApp : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        AppContainer.initialize()
         Log.init(applicationContext)
         AssistantFunctionAvailability.initialize(applicationContext)
         installForegroundServiceCrashGuard()
@@ -42,6 +43,12 @@ class SGAutoApp : Application() {
             GarageNotificationGroup.clearLegacySummary(applicationContext)
             // Schedule the periodic background worker
             GarageStatusWorker.scheduleGarageStatusWork(applicationContext, TAG)
+            // Self-heal missing OS geofences (e.g. after Play Store update or reboot
+            // if BootReceiver was missed or terminated before GMS IPC completed).
+            GeofenceUtility.ensureGeofencesRegisteredIfNeededAsync(
+                applicationContext,
+                reasonPrefix = "$TAG:"
+            )
             // Observe car connection using LiveData
             observeCarConnection()
             // Immediately check if we're already in car mode (e.g., process was killed
@@ -54,11 +61,11 @@ class SGAutoApp : Application() {
 
     private fun observeCarConnection() {
         try {
-            Log.i(TAG, "Setting up CarConnection observer")
+            Log.d(TAG, "Setting up CarConnection observer")
             carConnection = CarConnection(this)
             carConnectionObserver = Observer { connectionType ->
                 try {
-                    Log.i(TAG, "CarConnection LiveData observed: connectionType=$connectionType (previous=$lastConnectionType)")
+                    Log.d(TAG, "CarConnection LiveData observed: connectionType=$connectionType (previous=$lastConnectionType)")
 
                     val isNowConnected = connectionType == CarConnection.CONNECTION_TYPE_PROJECTION ||
                             connectionType == CarConnection.CONNECTION_TYPE_NATIVE
@@ -68,7 +75,7 @@ class SGAutoApp : Application() {
 
                     // Update global car session state for tiered polling
                     LusionUtility.isInCarSession = isNowConnected
-                    Log.i(TAG, "isInCarSession set to: ${LusionUtility.isInCarSession}")
+                    Log.d(TAG, "isInCarSession set to: ${LusionUtility.isInCarSession}")
                     if (!isNowConnected) {
                         GeofenceUtility.stopCarSessionMonitoring()
                         NotificationUtility.clearCarSessionNotification(applicationContext, restorePhoneStatus = wasConnected)
@@ -115,7 +122,7 @@ class SGAutoApp : Application() {
                 }
             }
             carConnection?.type?.observeForever(carConnectionObserver!!)
-            Log.i(TAG, "CarConnection observer registered successfully")
+            Log.d(TAG, "CarConnection observer registered successfully")
         } catch (e: Exception) {
             Log.e(TAG, "Failed to observe CarConnection: ${e.message}", e)
         }
@@ -141,7 +148,7 @@ class SGAutoApp : Application() {
         try {
             val uiModeManager = getSystemService(UI_MODE_SERVICE) as? UiModeManager
             val isCarMode = uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_CAR
-            Log.i(TAG, "checkCarModeOnStart: isCarMode=$isCarMode")
+            Log.d(TAG, "checkCarModeOnStart: isCarMode=$isCarMode")
 
             if (isCarMode && !LusionUtility.isInCarSession) {
                 Log.i(TAG, "Process restarted while in car mode — starting garage monitoring")

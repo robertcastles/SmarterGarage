@@ -65,7 +65,8 @@ object PersistentLog {
     }
 
     fun i(tag: String, msg: String): Int { enqueue("I", tag, msg); return ALog.i(tag, msg) }
-    fun d(tag: String, msg: String): Int { enqueue("D", tag, msg); return ALog.d(tag, msg) }
+    // Keep debug chatter in logcat only so sgauto_persistent_log.txt stays high-signal and avoids unnecessary flash writes.
+    fun d(tag: String, msg: String): Int = ALog.d(tag, msg)
     fun w(tag: String, msg: String): Int { enqueue("W", tag, msg); return ALog.w(tag, msg) }
     fun e(tag: String, msg: String): Int { enqueue("E", tag, msg); return ALog.e(tag, msg) }
 

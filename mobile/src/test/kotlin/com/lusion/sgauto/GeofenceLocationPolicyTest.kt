@@ -28,6 +28,44 @@ class GeofenceLocationPolicyTest {
         assertNull(inside(ageMs = -1))
     }
 
+    @Test fun backgroundReconciliationAllowsOlderCachedFixUpToLimit() {
+        val bgMax = GeofenceLocationPolicy.BACKGROUND_MAX_AGE_MS
+        assertEquals(
+            true,
+            GeofenceLocationPolicy.inside(
+                ageMs = 180_000,
+                accuracyMeters = 10f,
+                distanceMeters = 10f,
+                radiusMeters = 500,
+                fixTimeNanos = 20,
+                latestTransitionNanos = 10,
+                maxAgeMs = bgMax
+            )
+        )
+        assertNull(
+            GeofenceLocationPolicy.inside(
+                ageMs = bgMax + 1,
+                accuracyMeters = 10f,
+                distanceMeters = 10f,
+                radiusMeters = 500,
+                fixTimeNanos = 20,
+                latestTransitionNanos = 10,
+                maxAgeMs = bgMax
+            )
+        )
+        assertNull(
+            GeofenceLocationPolicy.inside(
+                ageMs = 60_000,
+                accuracyMeters = 10f,
+                distanceMeters = 10f,
+                radiusMeters = 500,
+                fixTimeNanos = 10,
+                latestTransitionNanos = 10,
+                maxAgeMs = bgMax
+            )
+        )
+    }
+
     @Test fun uncertainAccuracyCannotChangeGeofenceState() {
         assertNull(inside(accuracy = null))
         assertNull(inside(accuracy = 100.01f))

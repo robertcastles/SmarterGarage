@@ -75,7 +75,7 @@ class GarageStatusWorker(
             )
 
             val status = GarageUtility.getLastGarageStatus(applicationContext)
-            Log.i(TAG, "Attempt $attempt status result: $status")
+            Log.d(TAG, "Attempt $attempt status result: $status")
 
 
             // Check if we need to continue fast polling for transitional states
@@ -127,11 +127,8 @@ class GarageStatusWorker(
         return Result.success()
     }
 
-    private fun isTransitionalState(status: GarageStatus): Boolean {
-        val transitional = status == GarageStatus.OPENING || status == GarageStatus.CLOSING
-        Log.d(TAG, "isTransitionalState: status=$status, transitional=$transitional")
-        return transitional
-    }
+    private fun isTransitionalState(status: GarageStatus): Boolean =
+        status == GarageStatus.OPENING || status == GarageStatus.CLOSING
 
     /**
      * When background polling exhausts all retries with UNKNOWN status (network errors),
@@ -344,20 +341,20 @@ class GarageStatusWorker(
                         workRequest
                     )
                 Log.d(TAG, "Scheduling GarageStatusWorker with source: $source")
-                getNextScheduledRunTime(context)
+                logNextScheduledRunTime(context)
             } catch (e: IllegalStateException) {
                 // WorkManager not initialized (e.g. Direct Boot race). Non-fatal.
                 Log.w(TAG, "scheduleGarageStatusWork: WorkManager unavailable: ${e.message}")
             }
         }
 
-        fun getNextScheduledRunTime(context: Context): Long {
-            if (!isWorkManagerAvailable(context)) return 0L
+        private fun logNextScheduledRunTime(context: Context) {
+            if (!isWorkManagerAvailable(context)) return
             val workManager = try {
                 WorkManager.getInstance(context)
             } catch (e: IllegalStateException) {
-                Log.w(TAG, "getNextScheduledRunTime: WorkManager unavailable: ${e.message}")
-                return 0L
+                Log.w(TAG, "logNextScheduledRunTime: WorkManager unavailable: ${e.message}")
+                return
             }
             val workInfoFuture = workManager.getWorkInfosForUniqueWork("GarageStatus")
 
@@ -375,8 +372,6 @@ class GarageStatusWorker(
                     Log.e(TAG, "Error getting next schedule time: ${e.message}")
                 }
             }, { it.run() })
-
-            return 0L // Actual value is logged asynchronously
         }
     }
 }

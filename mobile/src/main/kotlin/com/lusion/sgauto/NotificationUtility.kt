@@ -577,7 +577,7 @@ object NotificationUtility {
 
     @Synchronized
     fun dismissNotification(context: Context) {
-        Log.e(TAG, "dismissNotification")
+        Log.d(TAG, "dismissNotification")
         clearCarSessionNotification(context)
         val token = phoneHandoffGate.advance()
         GarageAutoForegroundService.handOffStatusNotificationIfOwned {
@@ -635,12 +635,12 @@ object NotificationUtility {
         val isInsideGeofence = !geofenceMessage.isNullOrEmpty() &&
             (geofenceMessage.lowercase().startsWith("dwelling") || geofenceMessage.lowercase().startsWith("entered"))
 
-        Log.i(TAG, "refreshNotificationBasedOnGeofence: geofenceMessage=$geofenceMessage, isInside=$isInsideGeofence")
+        Log.d(TAG, "refreshNotificationBasedOnGeofence: geofenceMessage=$geofenceMessage, isInside=$isInsideGeofence")
 
         if (isInsideGeofence) {
             // Inside geofence - show/update notification with current status
             val currentStatus = getLastGarageStatus(context)
-            Log.i(TAG, "refreshNotificationBasedOnGeofence: Inside geofence, showing notification with status=$currentStatus")
+            Log.d(TAG, "refreshNotificationBasedOnGeofence: Inside geofence, showing notification with status=$currentStatus")
             // Force the notification by bypassing the duplicate check - use GEOFENCE update type
             triggerNotification(context, UpdateType.GEOFENCE, currentStatus)
         } else {
@@ -649,10 +649,10 @@ object NotificationUtility {
             // like CLOSED here, not like OPEN.
             val currentStatus = getLastGarageStatus(context)
             if (GarageUtility.shouldKeepNotificationOnGeofenceExit(currentStatus)) {
-                Log.i(TAG, "refreshNotificationBasedOnGeofence: Outside geofence but garage is $currentStatus (confirmed open/moving), keeping notification visible")
+                Log.d(TAG, "refreshNotificationBasedOnGeofence: Outside geofence but garage is $currentStatus (confirmed open/moving), keeping notification visible")
                 triggerNotification(context, UpdateType.GEOFENCE, currentStatus)
             } else {
-                Log.i(TAG, "refreshNotificationBasedOnGeofence: Outside geofence and garage is $currentStatus, dismissing notification")
+                Log.d(TAG, "refreshNotificationBasedOnGeofence: Outside geofence and garage is $currentStatus, dismissing notification")
                 dismissNotification(context)
             }
         }

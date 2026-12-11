@@ -49,7 +49,7 @@ object GarageUtility {
     /** When true, the foreground service owns polling — skip starting ongoingGarageStatusThread */
     var foregroundServicePolling = AtomicBoolean(false)
 
-    private val pollingScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val pollingScope get() = AppContainer.ioScope
     private val pollingLock = Any()
     private var backgroundPollingJob: Job? = null
     var garageActionTimeStamp: Long = 0
@@ -154,8 +154,8 @@ object GarageUtility {
     // go out almost immediately when the user is actively watching, then throttles back down to
     // the steady rate for ongoing ambient monitoring. All request-issuing paths (status polls
     // AND commands) share this gate since SmartThings' quota is per-token, not per code path.
-    private const val REQUEST_TOKEN_REFILL_MS = 6_000.0 // 60s / 10 requests = the full observed quota, as a refill rate
-    private const val MAX_REQUEST_BURST_TOKENS = 3.0 // allow a command + ~2 fast confirmation polls back-to-back
+    private const val REQUEST_TOKEN_REFILL_MS = 7_000.0 // ~8.6 req/min — ~14% headroom below SmartThings' 10/min quota
+    private const val MAX_REQUEST_BURST_TOKENS = 2.0 // command + immediate confirmation poll; max 2 + floor(60/7) = 10 req in any 60s window
     @Volatile private var requestTokens: Double = MAX_REQUEST_BURST_TOKENS
     @Volatile private var lastTokenRefillAtMs: Long = System.currentTimeMillis()
 
@@ -227,7 +227,7 @@ object GarageUtility {
          if(forcePing || debugMode) {
              Log.i(TAG, "sendPing: Sending ping data")
 
-             CoroutineScope(Dispatchers.IO).launch {
+             AppContainer.ioScope.launch {
                  try {
                      val date = java.util.Date(System.currentTimeMillis())
                      val formatter =
@@ -445,7 +445,7 @@ object GarageUtility {
                             dnsRetryCount++
                             lastDnsRetryTime = System.currentTimeMillis()
                             Log.i(TAG, "DNS retry attempt $dnsRetryCount of $MAX_DNS_RETRIES")
-                            CoroutineScope(Dispatchers.IO).launch {
+                            AppContainer.ioScope.launch {
                                 delay(DNS_RETRY_DELAY.milliseconds)
                                 makeStatusRequest(context, false, "$src-retry-$dnsRetryCount")
                             }
@@ -649,7 +649,7 @@ object GarageUtility {
             shouldKeepNotificationOnGeofenceExit(getLastGarageStatus(context))
         val startedInCarSession = LusionUtility.isInCarSession
         if (monitoringStarted) startMonitoringNow(appContext, source)
-        CoroutineScope(Dispatchers.IO).launch {
+        AppContainer.ioScope.launch {
             GeofenceUtility.reconcileGeofenceStateWithLocation(appContext)
             if (startedInCarSession && !LusionUtility.isInCarSession) return@launch
             if (LusionUtility.isInCarSession) {
@@ -735,7 +735,7 @@ object GarageUtility {
             // event doesn't end up being a silent no-op for the rest of the drive (which
             // otherwise leaves the notification frozen on a stale cached status).
             val appContext = context.applicationContext
-            CoroutineScope(Dispatchers.Default).launch {
+            AppContainer.defaultScope.launch {
                 delay(FG_START_WATCHDOG_DELAY_MS.milliseconds)
                 if (!foregroundServicePolling.get()) {
                     Log.w(TAG, "startCarConnectMonitoring: [$source] FG service watchdog: still not polling ${FG_START_WATCHDOG_DELAY_MS}ms after start, falling back to background poll")
@@ -802,7 +802,12 @@ object GarageUtility {
                             }
                             else -> SLOW_GARAGE_POLLING_PING_PERIOD
                         }
-                        delay(nextDelayMs.milliseconds)
+                        val finalDelayMs = maxOf(
+                            nextDelayMs,
+                            msUntilNextRequestSlot(),
+                            rateLimitRemainingMs()
+                        )
+                        delay(finalDelayMs.milliseconds)
 
                         // Keep watching an OPEN garage at the slow tier until it is confirmed CLOSED
                         // (or starts moving again, which resets startTime via gStartFastLoop).
@@ -853,7 +858,7 @@ object GarageUtility {
     ): StatusFetchResult {
         var localMonitorTimeRemaining = monitorTimeRemaining
 
-        Log.i(TAG, "monitorGarageStatus: from $caller initialCall $initialCall monitorTimeRemaining, $monitorTimeRemaining ignoreTimers, $ignoreTimers callOnce $callOnce")
+        Log.d(TAG, "monitorGarageStatus: from $caller initialCall $initialCall monitorTimeRemaining, $monitorTimeRemaining ignoreTimers, $ignoreTimers callOnce $callOnce")
 
         // NOTE: we intentionally do NOT gate polling here based on cached geofence/
         // garage-status state. A previous version skipped polling outright when the
@@ -959,7 +964,7 @@ object GarageUtility {
         // 429 and its much longer server-imposed backoff.
         // Only send debug ping AFTER status request completes to avoid concurrent connections
         // that may overwhelm the local server
-        Log.i(TAG, "makeStatusRequest: caller $caller")
+        Log.d(TAG, "makeStatusRequest: caller $caller")
 
         if (!validGarageTokens(context)) return StatusFetchResult.Failed()
         val currentTime = System.currentTimeMillis()
@@ -968,11 +973,11 @@ object GarageUtility {
             garageActionTimeStamp = currentTime - (GARAGE_ACTION_POLLING_DELAY + 500)
         }
         if (!ignoreTimers && currentTime - garageActionTimeStamp < GARAGE_ACTION_POLLING_DELAY) {
-            Log.w(TAG, "makeStatusRequest: called within _garageActionPollingDelay, returning")
+            Log.d(TAG, "makeStatusRequest: called within _garageActionPollingDelay, returning")
             return StatusFetchResult.Skipped(StatusFetchResult.Reason.ACTION_DELAY)
         }
         if (!ignoreTimers && currentTime - garageCheckTimeStamp + 50 < NORMAL_GARAGE_POLLING_PING_PERIOD) {
-            Log.w(TAG, "makeStatusRequest: called too fast, returning.")
+            Log.d(TAG, "makeStatusRequest: called too fast, returning.")
             return StatusFetchResult.Skipped(StatusFetchResult.Reason.INTERVAL)
         }
 
@@ -983,8 +988,8 @@ object GarageUtility {
             val baseUrl = if (debugMode) (getPreference("debug_server", String::class.java, context) as? String) ?: "https://api.smartthings.com" else "https://api.smartthings.com"
 
             val api = SmartThingsService.getInstance(context)
-            Log.d(TAG, "makeStatusRequest: hitting $baseUrl")
             if (!tryReserveRequestSlot()) return StatusFetchResult.Skipped(StatusFetchResult.Reason.BUDGET)
+            Log.d(TAG, "makeStatusRequest: hitting $baseUrl")
             val response = api.getGarageStatus(garageAccessKey)
 
             when {
@@ -1011,16 +1016,25 @@ object GarageUtility {
             val debugMode = getPreference("debug_switch", Boolean::class.java, context) as? Boolean == true
             val baseUrl = if (debugMode) (getPreference("debug_server", String::class.java, context) as? String) ?: "https://api.smartthings.com" else "https://api.smartthings.com"
 
-            if (e is java.net.UnknownHostException) {
-                Log.e(TAG, "makeStatusRequest: UnknownHostException for $baseUrl")
-                accessError(context, "makeStatusRequest", baseUrl, e)
-            } else if (e is java.net.SocketTimeoutException) {
-                Log.e(TAG, "makeStatusRequest: TIMEOUT connecting to $baseUrl. Check your network or local server.")
-                accessError(context, "makeStatusRequest", baseUrl, e)
-            } else {
-                Log.e(TAG, "Error in makeStatusRequest hitting $baseUrl", e)
-                pingDebugServer(context, "makeStatusRequest exception error: ${e.localizedMessage}")
-                accessError(context, "makeStatusRequest", baseUrl, e)
+            when (e) {
+                is java.net.UnknownHostException -> {
+                    Log.e(TAG, "makeStatusRequest: UnknownHostException for $baseUrl")
+                    accessError(context, "makeStatusRequest", baseUrl, e)
+                }
+
+                is java.net.SocketTimeoutException -> {
+                    Log.e(
+                        TAG,
+                        "makeStatusRequest: TIMEOUT connecting to $baseUrl. Check your network or local server."
+                    )
+                    accessError(context, "makeStatusRequest", baseUrl, e)
+                }
+
+                else -> {
+                    Log.e(TAG, "Error in makeStatusRequest hitting $baseUrl", e)
+                    pingDebugServer(context, "makeStatusRequest exception error: ${e.localizedMessage}")
+                    accessError(context, "makeStatusRequest", baseUrl, e)
+                }
             }
         }
         return StatusFetchResult.Failed()

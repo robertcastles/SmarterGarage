@@ -54,11 +54,14 @@ import kotlin.time.Duration.Companion.milliseconds
 
 object GeofenceUtility {
     private const val TAG = "GeofenceUtility"
+    private const val PREF_LAST_GEOFENCE_VERSION_CODE = "last_geofence_version_code"
     private var geofencePendingIntent: PendingIntent? = null
     private var geofencingClient: GeofencingClient? = null
     private val reconciliationMutex = Mutex()
+    private val registrationMutex = Mutex()
     private var latestTransitionNanos = 0L
-    private val carLocationScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val carLocationScope get() = AppContainer.ioScope
+    private val registrationScope get() = AppContainer.ioScope
     private var carLocationJob: Job? = null
 
     @Synchronized
@@ -68,11 +71,17 @@ object GeofenceUtility {
     }
 
     @Synchronized
-    fun insideFromLocation(location: Location, distanceMeters: Float, radiusMeters: Int): Boolean? =
+    fun insideFromLocation(
+        location: Location,
+        distanceMeters: Float,
+        radiusMeters: Int,
+        maxAgeMs: Long = GeofenceLocationPolicy.MAX_AGE_MS
+    ): Boolean? =
         GeofenceLocationPolicy.inside(
             (SystemClock.elapsedRealtimeNanos() - location.elapsedRealtimeNanos) / 1_000_000L,
             location.accuracy.takeIf { location.hasAccuracy() },
-            distanceMeters, radiusMeters, location.elapsedRealtimeNanos, latestTransitionNanos
+            distanceMeters, radiusMeters, location.elapsedRealtimeNanos, latestTransitionNanos,
+            maxAgeMs
         )
 
     @Synchronized
@@ -166,6 +175,106 @@ object GeofenceUtility {
         addGeofences(context, getGeofencingClient(context), triggerInitialState)
     }
 
+    /**
+     * Suspending counterpart to [ensureGeofencesRegistered] for [BootReceiver] (via
+     * `goAsync()`) and WorkManager workers so the OS does not freeze or terminate the
+     * process before the asynchronous GMS remove+add IPC completes.
+     */
+    suspend fun ensureGeofencesRegisteredSuspend(
+        context: Context,
+        triggerInitialState: Boolean = true,
+        timeoutMs: Long = 10_000L
+    ): Boolean = addGeofencesSuspend(
+        context = context,
+        geofencingClient = getGeofencingClient(context),
+        triggerInitialState = triggerInitialState,
+        timeoutMs = timeoutMs
+    )
+
+    /**
+     * Re-arms the OS geofence silently (`triggerInitialState = false`) whenever
+     * [GeofenceRegistrationPolicy] indicates the GMS registration may have been wiped
+     * (app update, device reboot, prior failure, reconciliation drift, or periodic refresh).
+     */
+    suspend fun ensureGeofencesRegisteredIfNeeded(
+        context: Context,
+        reconciliationCorrected: Boolean = false,
+        reasonPrefix: String = "",
+        timeoutMs: Long = 10_000L
+    ): Boolean = registrationMutex.withLock {
+        val appContext = context.applicationContext
+        if (getHomeLocation(appContext) == null) return@withLock false
+        if (!checkLocationPermissions(appContext) ||
+            !permissionGranted(appContext, Manifest.permission.ACCESS_FINE_LOCATION)
+        ) {
+            return@withLock false
+        }
+        if (!isLocationEnabled(appContext)) return@withLock false
+
+        val reason = registrationReason(appContext, reconciliationCorrected) ?: return@withLock false
+        Log.i(TAG, "Re-registering geofence ($reasonPrefix$reason)")
+        addGeofencesLocked(
+            context = appContext,
+            geofencingClient = getGeofencingClient(appContext),
+            triggerInitialState = false,
+            timeoutMs = timeoutMs
+        )
+    }
+
+    fun ensureGeofencesRegisteredIfNeededAsync(
+        context: Context,
+        reconciliationCorrected: Boolean = false,
+        reasonPrefix: String = ""
+    ) {
+        val appContext = context.applicationContext
+        registrationScope.launch {
+            try {
+                ensureGeofencesRegisteredIfNeeded(
+                    context = appContext,
+                    reconciliationCorrected = reconciliationCorrected,
+                    reasonPrefix = reasonPrefix
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "ensureGeofencesRegisteredIfNeededAsync failed: ${e.message}")
+            }
+        }
+    }
+
+    private fun registrationReason(
+        appContext: Context,
+        reconciliationCorrected: Boolean
+    ): String? {
+        val nowMs = System.currentTimeMillis()
+        val bootTimeMs = (nowMs - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+        val active = getPreference("geofences_active", Boolean::class.java, appContext) as? Boolean ?: false
+        val lastRegisteredTimeMs = getPreference("last_successful_time", Long::class.java, appContext) as? Long ?: 0L
+        val lastRegisteredVersionCode =
+            getPreference(PREF_LAST_GEOFENCE_VERSION_CODE, Long::class.java, appContext) as? Long ?: 0L
+        val [currentVersionCode, appLastUpdateTimeMs] = readPackageMetadata(appContext)
+
+        return GeofenceRegistrationPolicy.reasonToReRegister(
+            geofencesActive = active,
+            lastRegisteredTimeMs = lastRegisteredTimeMs,
+            lastRegisteredVersionCode = lastRegisteredVersionCode,
+            currentVersionCode = currentVersionCode,
+            appLastUpdateTimeMs = appLastUpdateTimeMs,
+            bootTimeMs = bootTimeMs,
+            nowMs = nowMs,
+            reconciliationCorrected = reconciliationCorrected
+        )
+    }
+
+    private fun readPackageMetadata(context: Context): Pair<Long, Long> {
+        return try {
+            val pInfo = context.packageManager.getPackageInfo(context.packageName, 0)
+            pInfo.longVersionCode to pInfo.lastUpdateTime
+        } catch (_: Exception) {
+            0L to 0L
+        }
+    }
+
     @RequiresPermission(Manifest.permission.ACCESS_FINE_LOCATION)
     private fun performPendingGeofenceTask(
         context: Context,
@@ -193,65 +302,112 @@ object GeofenceUtility {
         triggerInitialState: Boolean = true
     ) {
         val appContext = context.applicationContext
+        registrationScope.launch {
+            try {
+                addGeofencesSuspend(appContext, geofencingClient, triggerInitialState)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "addGeofences failed unexpectedly: ${e.message}")
+            }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private suspend fun addGeofencesSuspend(
+        context: Context,
+        geofencingClient: GeofencingClient?,
+        triggerInitialState: Boolean = true,
+        timeoutMs: Long = 10_000L
+    ): Boolean = registrationMutex.withLock {
+        addGeofencesLocked(context, geofencingClient, triggerInitialState, timeoutMs)
+    }
+
+    @SuppressLint("MissingPermission")
+    private suspend fun addGeofencesLocked(
+        context: Context,
+        geofencingClient: GeofencingClient?,
+        triggerInitialState: Boolean = true,
+        timeoutMs: Long = 10_000L
+    ): Boolean {
+        val appContext = context.applicationContext
         queryGeofenceDetails(appContext)
 
         if (!checkLocationPermissions(appContext)) {
             Log.d(TAG, "Location permissions missing")
             notifyMainActivity(appContext, LOCATION_PERMISSIONS_ISSUE)
-            return
+            return false
         }
 
         if (!permissionGranted(appContext, Manifest.permission.ACCESS_FINE_LOCATION)) {
             Log.i(TAG, "ACCESS_FINE_LOCATION permission not granted")
-            return
+            return false
         }
 
         if (!isLocationEnabled(appContext)) {
             Log.w(TAG, "Location services are disabled")
             notifyMainActivity(appContext, GEOFENCES_FAILED)
-            return
+            return false
         }
 
         val geofenceRequest = getGeofencingRequest(appContext, triggerInitialState)
         if (geofenceRequest == null) {
             Log.e(TAG, "Geofence request creation failed - home location likely not set")
-            return
+            return false
         }
 
         val geofencePendingIntent = getGeofencePendingIntent(appContext)
-        if (geofencePendingIntent != null && geofencingClient != null) {
+        if (geofencePendingIntent == null || geofencingClient == null) {
+            return false
+        }
+
+        val registered = withTimeoutOrNull(timeoutMs.milliseconds) {
             Log.d(TAG, "Removing existing geofences before adding...")
-            geofencingClient.removeGeofences(geofencePendingIntent).addOnCompleteListener { task ->
-                if (task.isSuccessful) {
-                    Log.d(TAG, "Previous geofences removed successfully")
-                } else {
-                    Log.w(TAG, "Previous geofence removal status: ${task.exception?.message}")
+            suspendCancellableCoroutine { cont ->
+                geofencingClient.removeGeofences(geofencePendingIntent).addOnCompleteListener { task ->
+                    if (task.isSuccessful) {
+                        Log.d(TAG, "Previous geofences removed successfully")
+                    } else {
+                        Log.w(TAG, "Previous geofence removal status: ${task.exception?.message}")
+                    }
+                    if (cont.isActive) cont.resume(Unit) { _, _, _ -> }
                 }
-                
-                geofencingClient.addGeofences(
-                    geofenceRequest, geofencePendingIntent
-                ).run {
+            }
+
+            suspendCancellableCoroutine { cont ->
+                geofencingClient.addGeofences(geofenceRequest, geofencePendingIntent).run {
                     addOnSuccessListener {
                         Log.i(TAG, "SUCCESS: Geofence added with radius: ${getPreference("radius", Int::class.java, appContext)}m")
                         saveSuccessfulGeofence(appContext)
                         setPreference("geofences_active", true, appContext)
                         notifyMainActivity(appContext, GEOFENCES_ADDED)
+                        if (cont.isActive) cont.resume(true) { _, _, _ -> }
                     }
                     addOnFailureListener { e ->
                         val errorMsg = GeofenceErrorMessages.getErrorString(appContext, e)
                         Log.e(TAG, "FAILURE: $errorMsg (Check Google Location Accuracy)")
                         setPreference("geofences_active", false, appContext)
                         notifyMainActivity(appContext, GEOFENCES_FAILED)
+                        if (cont.isActive) cont.resume(false) { _, _, _ -> }
                     }
                 }
             }
         }
+        if (registered == null) {
+            Log.w(TAG, "addGeofencesLocked timed out after ${timeoutMs}ms")
+            return false
+        }
+        return registered
     }
 
     private fun saveSuccessfulGeofence(context: Context) {
         val radius = getPreference("radius", Int::class.java, context)
         setPreference("last_successful_radius", radius, context)
         setPreference("last_successful_time", System.currentTimeMillis(), context)
+        val [versionCode, _] = readPackageMetadata(context)
+        if (versionCode > 0L) {
+            setPreference(PREF_LAST_GEOFENCE_VERSION_CODE, versionCode, context)
+        }
     }
 
     fun queryGeofenceDetails(context: Context) {
@@ -262,16 +418,13 @@ object GeofenceUtility {
         val bgPermission = permissionGranted(appContext, Manifest.permission.ACCESS_BACKGROUND_LOCATION)
         val finePermission = permissionGranted(appContext, Manifest.permission.ACCESS_FINE_LOCATION)
         val locationManager = appContext.getSystemService(Context.LOCATION_SERVICE) as LocationManager
-        
-        Log.i(TAG, "--- Geofence Debug Info ---")
-        Log.i(TAG, "Active in Prefs: $active")
-        Log.i(TAG, "Current Radius Setting: ${radius}m")
-        Log.i(TAG, "Home Set: ${homeLocation != null}")
-        Log.i(TAG, "Fine Location: $finePermission")
-        Log.i(TAG, "Background Location: $bgPermission")
-        Log.i(TAG, "GPS Enabled: ${locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)}")
-        Log.i(TAG, "Network Enabled: ${locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)} (REQUIRED for Geofencing)")
-        Log.i(TAG, "---------------------------")
+
+        Log.d(
+            TAG,
+            "Geofence details: active=$active, radius=${radius}m, homeSet=${homeLocation != null}, " +
+                "fine=$finePermission, bg=$bgPermission, gps=${locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)}, " +
+                "network=${locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)}"
+        )
     }
 
     private fun isLocationEnabled(context: Context): Boolean {
@@ -373,7 +526,8 @@ object GeofenceUtility {
     @SuppressLint("MissingPermission")
     suspend fun reconcileGeofenceStateWithLocation(
         context: Context,
-        requestStatusAfterCorrection: Boolean = true
+        requestStatusAfterCorrection: Boolean = true,
+        maxAgeMs: Long = GeofenceLocationPolicy.MAX_AGE_MS
     ): Boolean = reconciliationMutex.withLock {
         val appContext = context.applicationContext
         if (!permissionGranted(appContext, Manifest.permission.ACCESS_FINE_LOCATION) &&
@@ -391,7 +545,7 @@ object GeofenceUtility {
                     cont.invokeOnCancellation { cancellation.cancel() }
                     val request = CurrentLocationRequest.Builder()
                         .setPriority(Priority.PRIORITY_HIGH_ACCURACY)
-                        .setMaxUpdateAgeMillis(GeofenceLocationPolicy.MAX_AGE_MS)
+                        .setMaxUpdateAgeMillis(maxAgeMs)
                         .setDurationMillis(10_000L)
                         .build()
                     fusedLocationClient.getCurrentLocation(request, cancellation.token)
@@ -419,9 +573,9 @@ object GeofenceUtility {
         val distance = results[0]
         val ageMs = (SystemClock.elapsedRealtimeNanos() - currentLocation.elapsedRealtimeNanos) / 1_000_000L
         val correctedState = synchronized(this) {
-            val inside = insideFromLocation(currentLocation, distance, radius)
+            val inside = insideFromLocation(currentLocation, distance, radius, maxAgeMs)
             if (inside == null) {
-                Log.i(TAG, "Geofence reconciliation: rejected fix (ageMs=$ageMs, accuracy=${currentLocation.accuracy}, distance=${distance.toInt()}m)")
+                Log.d(TAG, "Geofence reconciliation: rejected fix (ageMs=$ageMs, maxAgeMs=$maxAgeMs, accuracy=${currentLocation.accuracy}, distance=${distance.toInt()}m)")
                 null
             } else {
                 latestTransitionNanos = currentLocation.elapsedRealtimeNanos

@@ -20,7 +20,13 @@ class GeofenceReconciliationWorker(context: Context, params: WorkerParameters) :
         try {
             val corrected = GeofenceUtility.reconcileGeofenceStateWithLocation(
                 applicationContext,
-                requestStatusAfterCorrection = false
+                requestStatusAfterCorrection = false,
+                maxAgeMs = GeofenceLocationPolicy.BACKGROUND_MAX_AGE_MS
+            )
+            GeofenceUtility.ensureGeofencesRegisteredIfNeeded(
+                applicationContext,
+                reconciliationCorrected = corrected,
+                reasonPrefix = "$TAG:"
             )
             if (corrected) GarageStatusWorker.runAfterGeofenceCorrection(applicationContext)
         } catch (e: CancellationException) {

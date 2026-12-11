@@ -4,7 +4,9 @@ package com.lusion.sgauto
 import android.content.Context
 import android.content.Intent
 import android.os.Build
-import com.lusion.sgauto.PersistentLog as Log
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.workDataOf
 import com.lusion.sgauto.Constants.GARAGE_ACTION_POLLING_DELAY
 import com.lusion.sgauto.Constants.MAX_FAST_POLLING_TIME_WINDOW
 import com.lusion.sgauto.Constants.MAX_GARAGE_POLLING_TIME
@@ -13,6 +15,8 @@ import com.lusion.sgauto.Constants.MAX_SLOW_POLLING_TIME_WINDOW
 import com.lusion.sgauto.Constants.MEDIUM_GARAGE_POLLING_PING_PERIOD
 import com.lusion.sgauto.Constants.NORMAL_GARAGE_POLLING_PING_PERIOD
 import com.lusion.sgauto.Constants.SLOW_GARAGE_POLLING_PING_PERIOD
+import com.lusion.sgauto.GarageUtility.CONSECUTIVE_ERRORS_BEFORE_UNKNOWN
+import com.lusion.sgauto.GarageUtility.MONITORING_TRIGGER_DEBOUNCE_MS
 import com.lusion.sgauto.LusionUtility.UpdateType
 import com.lusion.sgauto.LusionUtility.resumeFlag
 import com.lusion.sgauto.LusionUtility.sleep
@@ -22,23 +26,18 @@ import com.lusion.sgauto.NotificationUtility.triggerNotification
 import com.lusion.sgauto.PreferenceUtility.getAccessKey
 import com.lusion.sgauto.PreferenceUtility.getPreference
 import com.lusion.sgauto.PreferenceUtility.validGarageTokens
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.CancellationException
-import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.WorkManager
-import androidx.work.workDataOf
 import retrofit2.HttpException
 import java.net.InetAddress
 import java.net.URL
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.milliseconds
+import com.lusion.sgauto.PersistentLog as Log
 
 object GarageUtility {
     private const val TAG = "GarageUtility"

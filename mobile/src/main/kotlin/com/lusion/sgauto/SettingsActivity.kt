@@ -225,7 +225,7 @@ class SettingsActivity : AppCompatActivity() {
                         }
                     }
                     .setNeutralButton(R.string.smartthings_paste_test_token) { _, _ ->
-                        val clipboard = requireContext().getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                        val clipboard = requireContext().getSystemService(CLIPBOARD_SERVICE) as? android.content.ClipboardManager
                         val pasted = clipboard?.primaryClip?.getItemAt(0)?.coerceToText(requireContext())?.toString()?.trim().orEmpty()
                         val patPref = findPreference<EditTextPreference>("personal_access_token")
                         val garageLP = findPreference<ListPreference>("garage_device_id")

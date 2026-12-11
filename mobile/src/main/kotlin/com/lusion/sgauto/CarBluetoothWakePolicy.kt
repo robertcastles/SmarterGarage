@@ -10,7 +10,6 @@ object CarBluetoothWakePolicy {
     const val MAJOR_MISC = 0x0000
     const val MAJOR_COMPUTER = 0x0100
     const val MAJOR_PHONE = 0x0200
-    const val MAJOR_NETWORKING = 0x0300
     const val MAJOR_AUDIO_VIDEO = 0x0400
     const val MAJOR_PERIPHERAL = 0x0500
     const val MAJOR_IMAGING = 0x0600

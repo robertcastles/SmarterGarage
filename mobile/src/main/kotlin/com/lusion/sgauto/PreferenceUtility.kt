@@ -1,5 +1,6 @@
 package com.lusion.sgauto
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.SharedPreferences
 import android.location.Location
@@ -64,6 +65,7 @@ object PreferenceUtility {
         }
     }
 
+    @SuppressLint("UseKtx") // SharedPreferences.edit(commit = true) discards the commit result.
     internal fun ensureLegacyPreferencesMerged(
         source: SharedPreferences,
         destination: SharedPreferences,

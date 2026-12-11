@@ -12,6 +12,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlin.time.Duration.Companion.milliseconds
 
 /** Runtime guards remain authoritative even when the system index has not caught up. */
 object AssistantFunctionAvailability {
@@ -50,7 +51,7 @@ object AssistantFunctionAvailability {
                     } catch (e: Exception) {
                         PersistentLog.w("AppFunctions", "Availability index not ready (attempt ${attempt + 1}): ${e.javaClass.simpleName}")
                     }
-                    delay(1_000L)
+                    delay(1_000L.milliseconds)
                 }
             }
         }

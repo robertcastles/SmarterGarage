@@ -22,7 +22,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
 import com.google.android.gms.location.*
-import com.google.android.gms.tasks.Task
 import com.lusion.sgauto.PreferenceUtility.setPreference
 
 object LocationUtility {
@@ -196,15 +195,6 @@ object LocationUtility {
             .setMinUpdateIntervalMillis((locationUpdateRate / 2).toLong())
             .setPriority(Priority.PRIORITY_HIGH_ACCURACY)
             .build()
-    }
-
-    @SuppressLint("MissingPermission")
-    fun getLastLocation(fusedLocationClient: FusedLocationProviderClient) {
-        fusedLocationClient.lastLocation.addOnCompleteListener { task: Task<Location?> ->
-            if (!(task.isSuccessful && task.result != null)) {
-                Log.w(TAG, "Failed to get location.")
-            }
-        }
     }
 
     private val homeRequests = java.util.WeakHashMap<AppCompatActivity, AutoCloseable>()

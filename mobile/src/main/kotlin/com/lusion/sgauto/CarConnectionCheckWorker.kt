@@ -9,6 +9,7 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.lusion.sgauto.PersistentLog as Log
 import kotlinx.coroutines.delay
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * Lightweight, zero-network worker enqueued when a car-capable Bluetooth device connects
@@ -37,7 +38,7 @@ class CarConnectionCheckWorker(
         Log.i(TAG, "Watching for Android Auto connection up to ${WATCH_WINDOW_MS}ms (reason=$reason)")
         val deadline = System.currentTimeMillis() + WATCH_WINDOW_MS
         while (System.currentTimeMillis() < deadline) {
-            delay(POLL_INTERVAL_MS)
+            delay(POLL_INTERVAL_MS.milliseconds)
             if (LusionUtility.isInCarSession) {
                 Log.i(TAG, "Car session established during watch window (reason=$reason)")
                 return Result.success()

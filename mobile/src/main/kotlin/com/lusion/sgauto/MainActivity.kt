@@ -695,7 +695,10 @@ class MainActivity : AppCompatActivity(), LocationListener, OnSharedPreferenceCh
     }
 
     @Composable
-    fun MainLayout() {
+    fun MainLayout(
+        previewStatus: GarageStatus? = null,
+        previewInsideGeofence: Boolean? = null
+    ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
@@ -727,11 +730,11 @@ class MainActivity : AppCompatActivity(), LocationListener, OnSharedPreferenceCh
                 ) {
                     Column {
                         Spacer(modifier = Modifier.height(150.dp))
-                        GeoFenceIndicator()
+                        GeoFenceIndicator(overrideInside = previewInsideGeofence)
                     }
                     Column(Modifier.align(Alignment.Center))
                     {
-                        GarageIndicator()
+                        GarageIndicator(overrideStatus = previewStatus)
                     }
                 }
                 Spacer(modifier = Modifier.weight(.1f))
@@ -740,20 +743,31 @@ class MainActivity : AppCompatActivity(), LocationListener, OnSharedPreferenceCh
         }
     }
 
-    @Preview(
-        showSystemUi = true,
-        device = "spec:width=411dp,height=891dp,dpi=420,isRound=false,chinSize=0dp,orientation=landscape"
-    )
     @PreviewLightDark
-    @PreviewScreenSizes
+    @Preview(
+        name = "Phone Dark",
+        showBackground = true,
+        uiMode = android.content.res.Configuration.UI_MODE_NIGHT_YES,
+        device = "spec:width=411dp,height=891dp,dpi=420"
+    )
     @Composable
     fun MainLayoutPreview() {
-        MainLayout()
+        SGTheme(useDarkTheme = isSystemInDarkTheme()) {
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = MaterialTheme.colorScheme.surface
+            ) {
+                MainLayout(
+                    previewStatus = GarageStatus.CLOSED,
+                    previewInsideGeofence = true
+                )
+            }
+        }
     }
 
     @Composable
-    fun GeoFenceIndicator() {
-        val localIn by geofenceIndicator
+    fun GeoFenceIndicator(overrideInside: Boolean? = null) {
+        val localIn = overrideInside ?: geofenceIndicator.value
         val drawableId = if (localIn)
             R.drawable.halo_in
         else
@@ -922,8 +936,8 @@ class MainActivity : AppCompatActivity(), LocationListener, OnSharedPreferenceCh
     }
 
     @Composable
-    fun GarageIndicator() {
-        val localGarageStatus by garageStatus
+    fun GarageIndicator(overrideStatus: GarageStatus? = null) {
+        val localGarageStatus = overrideStatus ?: garageStatus.value
 
         AnimatedContent(
             targetState = localGarageStatus,

@@ -27,6 +27,11 @@ class SGAutoApp : Application() {
         super.onCreate()
         instance = this
         AppContainer.initialize()
+        AppContainer.stateStore.hydrate(
+            status = GarageUtility.getLastGarageStatus(applicationContext),
+            geofenceMessage = PreferenceUtility.getPreference("geofenceMessage", String::class.java, applicationContext) as? String,
+            isInCarSession = LusionUtility.isInCarSession
+        )
         Log.init(applicationContext)
         AssistantFunctionAvailability.initialize(applicationContext)
         installForegroundServiceCrashGuard()

@@ -36,8 +36,13 @@ object AppContainer {
     var rateLimiter: SmartThingsRateLimiter = SmartThingsRateLimiter(clock)
         internal set
 
+    @Volatile
+    var stateStore: GarageStateStore = GarageStateStore(clock)
+        internal set
+
     fun initialize(clock: AppClock = SystemAppClock) {
         this.clock = clock
         this.rateLimiter = SmartThingsRateLimiter(clock)
+        this.stateStore = GarageStateStore(clock)
     }
 }

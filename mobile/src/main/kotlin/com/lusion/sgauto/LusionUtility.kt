@@ -37,6 +37,10 @@ object LusionUtility {
      */
     @Volatile
     var isInCarSession: Boolean = false
+        set(value) {
+            field = value
+            AppContainer.stateStore.updateCarSession(value)
+        }
 
     /**
      * Check if the app is currently in the foreground.
@@ -72,7 +76,7 @@ object LusionUtility {
         val intrinsicWidth = drawable.intrinsicWidth.takeIf { it > 0 } ?: MAX_ICON_SIZE_PX
         val intrinsicHeight = drawable.intrinsicHeight.takeIf { it > 0 } ?: MAX_ICON_SIZE_PX
         val maxDim = maxOf(intrinsicWidth, intrinsicHeight)
-        val (targetWidth, targetHeight) = if (maxDim > MAX_ICON_SIZE_PX) {
+        val [targetWidth, targetHeight] = if (maxDim > MAX_ICON_SIZE_PX) {
             val scale = MAX_ICON_SIZE_PX.toFloat() / maxDim
             (intrinsicWidth * scale).toInt().coerceAtLeast(1) to
                 (intrinsicHeight * scale).toInt().coerceAtLeast(1)

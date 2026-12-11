@@ -68,6 +68,7 @@ object GeofenceUtility {
     fun recordGeofenceTransition(context: Context, state: String) {
         latestTransitionNanos = SystemClock.elapsedRealtimeNanos()
         setPreference("geofenceMessage", state, context)
+        AppContainer.stateStore.updateGeofence(state)
     }
 
     @Synchronized
@@ -584,6 +585,7 @@ object GeofenceUtility {
                 } else {
                     val state = if (inside) "ENTERED" else "EXITED"
                     setPreference("geofenceMessage", state, appContext)
+                    AppContainer.stateStore.updateGeofence(state)
                     Log.w(TAG, "Geofence reconciliation: corrected to $state (ageMs=$ageMs, distance=${distance.toInt()}m, radius=${radius}m)")
                     state
                 }

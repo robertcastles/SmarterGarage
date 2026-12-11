@@ -1037,6 +1037,8 @@ object GarageUtility {
 
     fun setLastGarageStatus(context: Context, status: GarageStatus) {
         PreferenceUtility.setPreference("lastGarageStatus", status.toString(), context)
+        val confirmed = status == GarageStatus.OPEN || status == GarageStatus.CLOSED
+        AppContainer.stateStore.updateStatus(status, confirmed = confirmed)
     }
 
     /**
@@ -1069,8 +1071,7 @@ object GarageUtility {
      */
     fun isInsideGeofence(context: Context): Boolean {
         val geofenceMessage = getPreference("geofenceMessage", String::class.java, context) as String?
-        return !geofenceMessage.isNullOrEmpty() &&
-            (geofenceMessage.lowercase().startsWith("dwelling") || geofenceMessage.lowercase().startsWith("entered"))
+        return GarageStateStore.isInsideGeofenceMessage(geofenceMessage)
     }
 
     enum class GarageStatus {

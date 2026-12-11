@@ -26,11 +26,13 @@ object AppContainer {
 
     private val appSupervisor = SupervisorJob()
 
-    val ioScope: CoroutineScope
-        get() = CoroutineScope(appSupervisor + ioDispatcher)
+    @Volatile
+    var ioScope: CoroutineScope = CoroutineScope(appSupervisor + ioDispatcher)
+        internal set
 
-    val defaultScope: CoroutineScope
-        get() = CoroutineScope(appSupervisor + defaultDispatcher)
+    @Volatile
+    var defaultScope: CoroutineScope = CoroutineScope(appSupervisor + defaultDispatcher)
+        internal set
 
     @Volatile
     var rateLimiter: SmartThingsRateLimiter = SmartThingsRateLimiter(clock)
@@ -40,8 +42,16 @@ object AppContainer {
     var stateStore: GarageStateStore = GarageStateStore(clock)
         internal set
 
-    fun initialize(clock: AppClock = SystemAppClock) {
+    fun initialize(
+        clock: AppClock = SystemAppClock,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+        defaultDispatcher: CoroutineDispatcher = Dispatchers.Default
+    ) {
         this.clock = clock
+        this.ioDispatcher = ioDispatcher
+        this.defaultDispatcher = defaultDispatcher
+        this.ioScope = CoroutineScope(appSupervisor + ioDispatcher)
+        this.defaultScope = CoroutineScope(appSupervisor + defaultDispatcher)
         this.rateLimiter = SmartThingsRateLimiter(clock)
         this.stateStore = GarageStateStore(clock)
     }

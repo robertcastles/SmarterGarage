@@ -969,7 +969,7 @@ class MainActivity : AppCompatActivity(), LocationListener, OnSharedPreferenceCh
                         GarageIndicator(
                             drawableID = R.drawable.smarter_garage_svg,
                             garageCommand = GarageCommand.OPEN,
-                            description = getString(R.string.garage_status_closed)
+                            description = stringResource(R.string.garage_status_closed)
                         )
                     )
 
@@ -977,7 +977,7 @@ class MainActivity : AppCompatActivity(), LocationListener, OnSharedPreferenceCh
                         GarageIndicator(
                             drawableID = R.drawable.garage_door_open,
                             garageCommand = GarageCommand.CLOSE,
-                            description = getString(R.string.garage_status_open)
+                            description = stringResource(R.string.garage_status_open)
                         )
                     )
 

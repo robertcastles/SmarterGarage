@@ -19,9 +19,10 @@ import androidx.core.net.toUri
 object PermissionUtility {
     private const val TAG = "PermissionUtility"
 
-    // Set to true after we call requestPermissions for background location.
-    // Prevents calling requestPermissions again from onResume (which would loop).
-    // Reset when the user navigates away and comes back (new activity session).
+    // Set to true after we call requestPermissions for each permission this session.
+    // Prevents calling requestPermissions again from onResume or onRequestPermissionsResult (which would loop).
+    private var notificationPermissionRequested = false
+    private var fineLocationRequested = false
     private var backgroundLocationRequested = false
 
     /** Set to true after we show the battery optimization dialog this session. */
@@ -29,6 +30,15 @@ object PermissionUtility {
 
     /** Set to true after we prompt for Nearby Devices (Bluetooth) this session. */
     private var bluetoothConnectRequested = false
+
+    /** Resets per-session prompt guards when starting a fresh SettingsActivity session. */
+    fun resetSessionGuards() {
+        notificationPermissionRequested = false
+        fineLocationRequested = false
+        backgroundLocationRequested = false
+        batteryOptimizationRequested = false
+        bluetoothConnectRequested = false
+    }
 
     fun permissionGranted(context: Context, permissionName: String): Boolean {
         return ContextCompat.checkSelfPermission(context, permissionName) == PackageManager.PERMISSION_GRANTED
@@ -247,7 +257,12 @@ object PermissionUtility {
      */
     fun requestNextLocationPermission(activity: AppCompatActivity): Boolean {
         if (!isFineLocationGranted(activity)) {
+            if (fineLocationRequested) {
+                Log.d(TAG, "Fine location already requested this session, not re-requesting")
+                return false
+            }
             Log.d(TAG, "Requesting ACCESS_FINE_LOCATION")
+            fineLocationRequested = true
             ActivityCompat.requestPermissions(
                 activity,
                 arrayOf(Manifest.permission.ACCESS_FINE_LOCATION),
@@ -255,6 +270,7 @@ object PermissionUtility {
             )
             return true
         }
+        fineLocationRequested = false
         if (!isBackgroundLocationGranted(activity)) {
             if (backgroundLocationRequested) {
                 // Already tried once this session — don't loop.
@@ -293,16 +309,22 @@ object PermissionUtility {
 
     @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     fun requestNotificationPermissionIfNeeded(activity: AppCompatActivity): Boolean {
-        if (ContextCompat.checkSelfPermission(activity, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            Log.d(TAG, "Requesting POST_NOTIFICATIONS")
-            ActivityCompat.requestPermissions(
-                activity,
-                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
-                Constants.POST_NOTIFICATIONS_REQUEST
-            )
-            return true
+        if (ContextCompat.checkSelfPermission(activity, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
+            notificationPermissionRequested = false
+            return false
         }
-        return false
+        if (notificationPermissionRequested) {
+            Log.d(TAG, "Notification permission already requested this session, not re-requesting")
+            return false
+        }
+        Log.d(TAG, "Requesting POST_NOTIFICATIONS")
+        notificationPermissionRequested = true
+        ActivityCompat.requestPermissions(
+            activity,
+            arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+            Constants.POST_NOTIFICATIONS_REQUEST
+        )
+        return true
     }
 
     // ---- Legacy methods kept for other callers ----

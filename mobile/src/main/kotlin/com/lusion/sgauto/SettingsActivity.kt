@@ -70,10 +70,16 @@ class SettingsActivity : AppCompatActivity() {
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
 
+        // Empty arrays indicate an interrupted/in-flight permission request; never recurse synchronously.
+        if (permissions.isEmpty() && grantResults.isEmpty()) {
+            Log.d(TAG, "Permission request $requestCode cancelled/empty; not chaining")
+            return
+        }
+
         when (requestCode) {
             Constants.POST_NOTIFICATIONS_REQUEST -> {
-                // Chain to next permission regardless of result
-                requestNextMissingPermission()
+                // Chain to next permission asynchronously so this callback unwinds first
+                scheduleNextMissingPermission()
             }
 
             Constants.ACCESS_FINE_LOCATION_REQUEST -> {
@@ -88,26 +94,24 @@ class SettingsActivity : AppCompatActivity() {
                     // Check if "Allow all the time" also granted background
                     if (isBackgroundLocationGranted(this)) {
                         Log.d(TAG, "Both fine and background location granted from single prompt")
-                    } else {
-                        // Chain to request background location
-                        requestNextMissingPermission()
                     }
+                    scheduleNextMissingPermission()
                 }
-                // If denied, do nothing — onResume will re-check
+                // If denied, do not loop; session guard prevents re-prompting until next Settings visit
             }
 
             Constants.ACCESS_BACKGROUND_LOCATION_REQUEST -> {
                 if (isBackgroundLocationGranted(this)) {
-                    LusionUtility.showSnackbar(mThis as Activity, "Background location access granted")
+                    LusionUtility.showSnackbar(this, "Background location access granted")
                 } else {
                     Log.d(TAG, "Background location not granted by system prompt")
                 }
                 refreshGeofenceUI()
-                requestNextMissingPermission()
+                scheduleNextMissingPermission()
             }
 
             Constants.BLUETOOTH_CONNECT_REQUEST -> {
-                requestNextMissingPermission()
+                scheduleNextMissingPermission()
             }
         }
     }
@@ -130,6 +134,7 @@ class SettingsActivity : AppCompatActivity() {
         setContentView(R.layout.settings_activity)
         mThis = this
         if (savedInstanceState == null) {
+            PermissionUtility.resetSessionGuards()
             supportFragmentManager
                 .beginTransaction()
                 .replace(R.id.activity_settings, SettingsFragment())
@@ -153,6 +158,14 @@ class SettingsActivity : AppCompatActivity() {
         refreshGeofenceUI()
         refreshBatteryOptimizationUI()
         requestNextMissingPermission()
+    }
+
+    private fun scheduleNextMissingPermission() {
+        window?.decorView?.post {
+            if (!isFinishing && !isDestroyed) {
+                requestNextMissingPermission()
+            }
+        }
     }
 
     private fun requestNextMissingPermission() {
